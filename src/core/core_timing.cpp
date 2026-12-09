@@ -46,6 +46,23 @@ constexpr u32 CpuClockTargetMhz(Settings::CpuClock clock) {
     }
 }
 
+s64 GuestNsToHostNs(s64 guest_ns) {
+    if (guest_ns <= 0) {
+        return guest_ns;
+    }
+    // Inverse of the scale GetClockTicks() applies to the counter the guest reads. Timeouts are
+    // at most seconds, so the multiply cannot overflow.
+    const u32 target = CpuClockTargetMhz(Settings::GuestCpuClock());
+    s64 host_ns = guest_ns;
+    if (target != CPU_CLOCK_BASE_MHZ) {
+        host_ns = host_ns * CPU_CLOCK_BASE_MHZ / target;
+    }
+    if (Settings::SyncCoreSpeedEnabled()) {
+        host_ns = host_ns * Settings::SpeedLimit() / 100;
+    }
+    return host_ns;
+}
+
 #if defined(ARCHITECTURE_x86_64)
 constexpr u32 CntpctSyncSpeed = 1;
 static_assert(std::atomic<u32>::is_always_lock_free && sizeof(std::atomic<u32>) == sizeof(u32));
