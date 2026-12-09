@@ -67,6 +67,10 @@ public:
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void WorkerEvent();
     void SetScanEnabled(bool enabled, bool stop_worker = true);
+    /// Stops scanning without waiting for the worker: it is disconnected from this model, asked
+    /// to stop, and deletes itself when it returns. For callers that must not block (the boot
+    /// failsafe), since a scan blocked in a filesystem call cannot answer a synchronous stop.
+    void DetachWorker();
 
     bool IsEmpty() const;
 
