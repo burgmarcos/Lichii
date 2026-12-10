@@ -21,11 +21,19 @@ menu macro and then left to auto-drive, so runs are comparable between sessions.
 | `test-autoassign.ps1` | Creates a ViGEm pad and checks the Player 1 auto-assign path |
 | `test-build596.ps1` | Repeats the Fast Fusion input / FlyHigh checks on the public build |
 | `ff-focus-test.ps1` | Focuses the game window over other apps and drives it with a ViGEm pad |
+| `sunshine-tune-elevated.ps1` | Writes the Sunshine encoder profile (needs elevation) |
 
 Runs use `EDEN_NX2_STUTTER_TRACE=1`; the emulator logs one
 `Nx2StutterSummary window_s=... frames=... over33=...` line every ten seconds. `frames=` counts
 **game** frames, not frame-generation output: the `FrameGeneration LogActivity` lines carry the
 presented rate.
+
+### Noise
+
+A 24-kart Grand Prix rotates through four courses with different load, so single runs of the same
+configuration spread over ~5 FPS here (51.3 vs 46.2 for the same build and settings). Only deltas
+larger than that are meaningful: resolution (35 vs 48), `render_thread` (43 vs 48), Boost (33 vs
+48). Treat a 2 FPS difference between two single runs as unresolved.
 
 ### Traps
 
@@ -38,34 +46,34 @@ presented rate.
 
 ## Results (MKW, host = output resolution, 100 % scaling, stock clocks)
 
-| Output | Internal | Filter | AA | FG | Game FPS | VRAM | GPU | °C |
+| Output | Internal | Filter | AA | FG | Game FPS | VRAM | GPU | Temp |
 |---|---|---|---|---|---|---|---|---|
-| 2560x1440 | 1x | ScaleForce | SMAA | - | 35.1 | 3.0-3.5 GB | 63-75 % | 86 |
-| 2560x1440 | 0.75x | FSR3 | - | - | 43.2 | 3.4 GB | 65 % | 80 |
-| 2560x1440 | 0.75x | FSR3 | - | OpticalFlow@60 | 30-33 (55-60 presented) | 3.6 GB | 66 % | 85 |
-| 2560x1440 | 0.75x | FSR3 | - | - (+clock boost) | 35.6 | 3.4 GB | 89 % | 86 |
-| 1920x1080 | 1x | ScaleForce | - | - | **48.6 / 48.5** | 3.5 GB | 41-48 % | 82 |
-| 1920x1080 | 0.75x | FSR3 | - | - | 44.4 | 3.5 GB | 42 % | 81 |
-| 1920x1080 | 1x | ScaleForce | - | OpticalFlow@60 | 37-52 (52-60 presented) | 3.5 GB | 58 % | 85 |
+| 2560x1440 | 1x | ScaleForce | SMAA | - | 35.1 | 3.0-3.5 GB | 63-75 % | 86 C |
+| 2560x1440 | 0.75x | FSR3 | - | - | 43.2 | 3.4 GB | 65 % | 80 C |
+| 2560x1440 | 0.75x | FSR3 | - | OpticalFlow@60 | 30-33 (55-60 presented) | 3.6 GB | 66 % | 85 C |
+| 2560x1440 | 0.75x | FSR3 | - | - (+clock boost) | 35.6 | 3.4 GB | 89 % | 86 C |
+| 1920x1080 | 1x | ScaleForce | - | - | **48.6 / 48.5** | 3.5 GB | 41-48 % | 82 C |
+| 1920x1080 | 0.75x | FSR3 | - | - | 44.4 | 3.5 GB | 42 % | 81 C |
+| 1920x1080 | 1x | ScaleForce | - | OpticalFlow@60 | 37-52 (52-60 presented) | 3.5 GB | 58 % | 85 C |
 
 - The **output resolution** is the lever: 1080p is +38 % over 1440p and halves the GPU load.
 - **Upscaling only pays when it also removes a 1440p present.** At 1080p output, FSR3 from 0.75x
   is slower than native 1x: the filter pass costs more than the saved pixels.
 - **Frame generation does not raise the simulation rate.** It fills 60 from a 37-52 FPS
-  simulation, at the cost of ~10 ms latency, ~15 W and 5 °C.
+  simulation, at the cost of ~10 ms latency, ~15 W and 5 C.
 - At 1080p the GPU is not the limit (41-48 %); the gap to 60 is Dynarmic throughput.
 
 ## Settings sweep (1080p native, six windows each)
 
-| Config | FPS | over-33 ms | GPU | °C |
+| Config | FPS | over-33 ms | GPU | Temp |
 |---|---|---|---|---|
-| defaults (control) | 48.3 | 32 | 52 % | 81 |
-| `cpu_accuracy=Unsafe` | 49.0 | 27 | 62 % | 85 |
-| **`fast_cpu_time=Boost`** | **33.4** | **561** | 41 % | 81 |
-| `native_async_draws=Skip` | 46.8 | 28 | 46 % | 84 |
-| `frame_pacing_mode=Target_60` | 45.7 | 44 | 59 % | 83 |
-| `use_reactive_flushing=false` | ~48 | 10-17 | 47 % | 83 |
-| `scaling_filter=NearestNeighbor` | 46.3 | 6-23 | 48 % | 83 |
+| defaults (control) | 48.3 | 32 | 52 % | 81 C |
+| `cpu_accuracy=Unsafe` | 49.0 | 27 | 62 % | 85 C |
+| **`fast_cpu_time=Boost`** | **33.4** | **561** | 41 % | 81 C |
+| `native_async_draws=Skip` | 46.8 | 28 | 46 % | 84 C |
+| `frame_pacing_mode=Target_60` | 45.7 | 44 | 59 % | 83 C |
+| `use_reactive_flushing=false` | ~48 | 10-17 | 47 % | 83 C |
+| `scaling_filter=NearestNeighbor` | 46.3 | 6-23 | 48 % | 83 C |
 
 The stock defaults are already right here; everything else is noise or worse. The one real bug was
 `fast_cpu_time=Boost` halving the rate (below).
@@ -77,13 +85,19 @@ The stock defaults are already right here; everything else is noise or worse. Th
 | base c65b81b4 | 48.3 / 48.5 / 48.6 |
 | train c711f401d6, `render_thread=true` (new default) | **43.3** |
 | train c711f401d6, `render_thread=false` | **47.7** |
-| train faafd6d700 + our fixes, `render_thread=false` | pending (rebase 2026-12-09) |
+| train faafd6d700 + our fixes, `render_thread=false` | **51.3 / 46.2** (two runs) |
 
-`render_thread` on by default costs ~10 % on this laptop: the pinning plan already reserves two of
-the six P-cores (front and back), and dedicating a third to GPURender takes one from the multicore
-guest, which is the actual limit. Reported as #3307; keep `render_thread=false` here.
+The rebased train shows no regression on this title (51.3 and 46.2 across two runs; see the noise
+note above). `render_thread` on by default costs ~10 % on this laptop: the pinning plan already
+reserves two of the six P-cores (front and back), and dedicating a third to GPURender takes one
+from the multicore guest, which is the actual limit. Reported as #3307; keep
+`render_thread=false` here.
 
-## Guest clock (fast_cpu_time) — fixed upstream in #3314
+The nine commits after c711f401d6 are stability fixes on the same train (GPUBack deadlock and read
+guards, DKB/OoT unlend, XC3 NUP boot, cube-array GOB order, one-image movie client, NUP upgrade
+data) and rebased onto our six fixes without conflicts.
+
+## Guest clock (fast_cpu_time) - fixed in #3314
 
 `CoreTiming::GetClockTicks()` scales the guest counter by the configured clock, but
 `KHardwareTimer::GetTick()` returns raw host nanoseconds, and the SVCs added the guest's timeout
@@ -97,10 +111,10 @@ the counter itself outruns the vblank a 60 Hz racer is paced by.
 
 ## Raw ends that did not pay
 
-- **GPU clock cap** (`nvidia-smi -lgc 210,1000`, elevated): GPU falls to 74 °C / 23 W but the game
+- **GPU clock cap** (`nvidia-smi -lgc 210,1000`, elevated): GPU falls to 74 C / 23 W but the game
   drops to **41.0 FPS** (from 47.6) - the GPU needs its clocks even at 45 % average use. Clocks
   restored with `-rgc`. There is no thermal headroom to steal from the GPU.
-- **CPU/GPU clock Boost + `force_max_clock`**: 35.6 FPS, GPU 89 %, 86 °C (worse than stock).
+- **CPU/GPU clock Boost + `force_max_clock`**: 35.6 FPS, GPU 89 %, 86 C (worse than stock).
 - **Filter choice at 1x** is noise; there is no free win in bypassing the window-adapt pass.
 
 ## Fast Fusion (Switch 2, the DLSS title)
@@ -127,7 +141,7 @@ OpticalFlow is unaffected.
 ## Boot-by-path scan wait (#3175)
 
 Direct launches wait for the game-list scan so updates/DLC reach the content provider. A 30 s
-failsafe boots anyway. Two review findings fixed on that branch:
+failsafe boots anyway. Three review findings fixed on that branch:
 
 - The failsafe used to call `SetScanEnabled(false)`, whose `Stop()` waits on
   `processing_completed` with no deadline, freezing the GUI on a scan stuck in a filesystem call.
@@ -158,7 +172,7 @@ av1_mode = 0
 - HEVC is what the server negotiates (`NvEnc: created encoder v1301 HEVC P1`); set the client to
   1080p60 and 30-50 Mbps for a HEVC stream of this content.
 - Sunshine runs elevated on this host; the config lives in `C:\Program Files\Sunshine\config` and
-  needs an elevated write (`sunshine-tune-elevated.ps1`).
+  needs an elevated write (`sunshine-tune-elevated.ps1`), then an elevated restart.
 
 ## What actually helps this laptop
 
