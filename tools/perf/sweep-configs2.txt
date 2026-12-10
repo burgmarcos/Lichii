@@ -1,0 +1,5 @@
+# name|key=value;key=value
+# Filter cost at native 1x on a 1080p output (previous sweep baseline: 48.3 fps).
+scale-force|resolution_setup=3;scaling_filter=5;anti_aliasing=0;frame_gen=false;cpu_accuracy=0;fast_cpu_time=0;fast_gpu_time=1;force_max_clock=false;native_async_draws=1;frame_pacing_mode=0;use_reactive_flushing=true;async_presentation=true;skip_cpu_inner_invalidation=false
+nearest|resolution_setup=3;scaling_filter=0;anti_aliasing=0;frame_gen=false;cpu_accuracy=0;fast_cpu_time=0;fast_gpu_time=1;force_max_clock=false;native_async_draws=1;frame_pacing_mode=0;use_reactive_flushing=true;async_presentation=true;skip_cpu_inner_invalidation=false
+bilinear|resolution_setup=3;scaling_filter=1;anti_aliasing=0;frame_gen=false;cpu_accuracy=0;fast_cpu_time=0;fast_gpu_time=1;force_max_clock=false;native_async_draws=1;frame_pacing_mode=0;use_reactive_flushing=true;async_presentation=true;skip_cpu_inner_invalidation=false
