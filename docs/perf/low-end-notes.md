@@ -86,6 +86,7 @@ The stock defaults are already right here; everything else is noise or worse. Th
 | train c711f401d6, `render_thread=true` (new default) | **43.3** |
 | train c711f401d6, `render_thread=false` | **47.7** |
 | train faafd6d700 + our fixes, `render_thread=false` | **51.3 / 46.2** (two runs) |
+| tip 42783bc7dc + our fixes, `render_thread=false` | **49.6 / 43.0** (two runs) |
 
 The rebased train shows no regression on this title (51.3 and 46.2 across two runs; see the noise
 note above). `render_thread` on by default costs ~10 % on this laptop: the pinning plan already
@@ -93,9 +94,10 @@ reserves two of the six P-cores (front and back), and dedicating a third to GPUR
 from the multicore guest, which is the actual limit. Reported as #3307; keep
 `render_thread=false` here.
 
-The nine commits after c711f401d6 are stability fixes on the same train (GPUBack deadlock and read
-guards, DKB/OoT unlend, XC3 NUP boot, cube-array GOB order, one-image movie client, NUP upgrade
-data) and rebased onto our six fixes without conflicts.
+The 77 commits after c711f401d6 are stability work on the same train (GPUBack deadlock and read
+guards, DKB/OoT unlend, XC3 and Metroid Prime 4 NUP/GOB fixes, FlyHigh engine v0.15.3 with the
+ABI 1.4 loader that rejects an older `flyhigh.dll`, CI build-time cuts) and rebased onto our twelve
+commits with two trivial conflicts in the game-list headers (`IsScanEnabled` vs `DetachWorker`).
 
 ## Guest clock (fast_cpu_time) - fixed in #3314
 
