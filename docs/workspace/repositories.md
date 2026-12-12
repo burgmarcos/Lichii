@@ -26,7 +26,26 @@ the same place, which makes the mistake harmless but confusing).
 When a PR branch is superseded, keep it until the PR closes, then delete it. Branches that only
 mirror upstream (a fork copies upstream's whole branch list) were pruned on 2026-12-12: the fork
 went from 1,283 branches to 19, keeping only branches whose tip commit is not already in
-`upstream`.
+`upstream`. A second pass on the same day removed the closed-PR, archived and duplicate branches,
+leaving seven:
+
+| Branch | Role |
+|---|---|
+| `nx2` | Default branch, force-synced to `upstream/nx2` (42783bc7dc at the last sync). |
+| `test/nx2-dec9` | The workspace branch: rebased integration train plus all the docs below. |
+| `fix/guest-timeout-clock` | PR #3314 |
+| `fix/autoassign-single-controller` | PR #3241 |
+| `fix/direct-boot-waits-for-scan` | PR #3175 |
+| `fix/late-controller-detection` | PR #3203 |
+| `fix/msvc-gpu-split` | PR #3204 |
+
+Deleted in the second pass: `test/nx2-dec8` (its docs are on `test/nx2-dec9`), `test/nx2-direct`
+(the PR #3433 head, refetchable from the PR), `fix/msvc-pipeline-flags` (closed PR #3178),
+`fix/late-controller-detection-old` (superseded variant), `ui/library-scan-state` (closed PR
+#3059) and the seven detached `capy/*` tips.
+
+The default branch is a mirror of upstream. Do not commit workspace changes to it: put them on
+`test/nx2-dec9` so a later sync can force-push `nx2` back to upstream's tip without losing work.
 
 ## Build trees
 
@@ -62,7 +81,8 @@ branch switch invalidates both.
 
 ## Notes
 
-- The private repo `burgmarcos/lichii-perf` is archived. Its eight branches were copied to the fork
+- Security: Dependabot and vulnerability alerts were enabled on the fork on 2026-12-12 (they were off, and upstream has no .github/dependabot.yml). Secret scanning has no alerts. GitHub Actions are enabled in the fork but only upstream's workflows exist.
+- The private repo urgmarcos/lichii-perf is archived. Its eight branches were copied to the fork
   and verified by SHA before archiving. Deleting it needs the `delete_repo` token scope:
   `gh auth refresh -s delete_repo` then `gh repo delete burgmarcos/lichii-perf --yes`.
 - Fork branches that no longer exist upstream but still hold unique commits are kept on purpose

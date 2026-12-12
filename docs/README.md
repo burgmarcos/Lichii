@@ -21,6 +21,9 @@ This contains documentation created by developers, build instructions, guideline
 - **[Driver Bugs](./DriverBugs.md)**
 - **[Testing against a local server](./nx2/host-redirect.md)**
 - **[Building Older Commits](./build/OlderCommits.md)**
+- **[Workspace layout](./workspace/repositories.md)**
+- **[Low-end performance notes](./perf/low-end-notes.md)**
+- **[Resident Evil Requiem investigation](./community/resident-evil-requiem.md)**
 - Subsystems:
   - **[Design Overview](./DesignOverview.md)**
   - **[Dynarmic](./dynarmic/README.md)**
