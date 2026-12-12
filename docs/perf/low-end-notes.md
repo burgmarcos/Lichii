@@ -21,6 +21,8 @@ menu macro and then left to auto-drive, so runs are comparable between sessions.
 | `test-autoassign.ps1` | Creates a ViGEm pad and checks the Player 1 auto-assign path |
 | `test-build596.ps1` | Repeats the Fast Fusion input / FlyHigh checks on the public build |
 | `ff-focus-test.ps1` | Focuses the game window over other apps and drives it with a ViGEm pad |
+| `ff-ds4-test.ps1` | Same, with a virtual DualShock 4 (the DS4 report on #3309) |
+| `flyhigh-windows.ps1` | Enumerates every process window while the FlyHigh boot hangs |
 | `sunshine-tune-elevated.ps1` | Writes the Sunshine encoder profile (needs elevation) |
 
 Runs use `EDEN_NX2_STUTTER_TRACE=1`; the emulator logs one
@@ -43,6 +45,21 @@ larger than that are meaningful: resolution (35 vs 48), `render_thread` (43 vs 4
    macro sends a spare A afterwards, harmless in the race.
 3. `LICHII_TESTS` is off by default (`set(BUILD_TESTING OFF)`), so `--target tests` does not exist
    until the tree is configured with `-DLICHII_TESTS=ON` (that reconfigure rebuilt ~1,400 objects).
+
+## Building
+
+Two toolchains share this source tree:
+
+- **Standard (MSVC)**: `build-lichii-configure.bat` then `build-lichii-build.bat`; output
+  `C:\Users\mrburg\build-lichii\bin\lichii.exe`, deployed to `Z:\Games\Switch\Lichii`. This is what
+  the Sunshine apps run.
+- **Direct NVN (clang-cl)**: `configure-clang-direct.bat` then `build-lichii-clang.bat` with
+  `ENABLE_NVN_DIRECT=ON`. The direct renderer's C sources are GNU C and do not compile with
+  `cl.exe`, so it needs clang-cl (23.1.7 here). Enable it at run time with
+  `EDEN_NX2_NVN_DIRECT=1` or the per-game `nvn_direct_renderer` setting.
+
+A branch switch invalidates both trees; rebuild the one you are testing. See
+`docs/workspace/repositories.md` for the repository layout.
 
 ## Results (MKW, host = output resolution, 100 % scaling, stock clocks)
 
@@ -182,3 +199,8 @@ av1_mode = 0
 2. Internal scale 1x when the output is already 1080p; do not upscale.
 3. Default clocks and frame pacing; `render_thread=false` on 6P+8E.
 4. OpticalFlow frame generation only when a 60 Hz presentation matters more than latency.
+
+## Related docs
+
+- `docs/community/resident-evil-requiem.md` - the black-screen investigation, Direct NVN result and the nxnative profile.
+- `docs/workspace/repositories.md` - remotes, branches and the two build trees.

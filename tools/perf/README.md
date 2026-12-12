@@ -12,7 +12,10 @@ and are checked in as a record of the measurement setup, not as a portable tool.
 - `perf-summary.ps1` - parses `Nx2StutterSummary` lines into FPS / over-33 ms / p99.
 - `test-autoassign.ps1` - creates a ViGEm pad and verifies the Player 1 auto-assign path.
 - `test-build596.ps1` - repeats the Fast Fusion input and FlyHigh checks on the public build.
-- `ff-focus-test.ps1`, `ff-pad-test.ps1` - focus the game over other apps and drive it with a
+- `ff-ds4-test.ps1` - the same with a virtual DualShock 4.
+- `flyhigh-windows.ps1` - lists every window the process owns while the FlyHigh boot hangs.
+- `prune-fork-batches.ps1` - deletes fork branches whose tip already exists upstream.
+- f-focus-test.ps1, f-pad-test.ps1 - focus the game over other apps and drive it with a
   virtual pad (Fast Fusion does not take keyboard input).
 - `sunshine-tune-elevated.ps1`, `sunshine-restart2-elevated.ps1` - write the Sunshine encoder
   profile and restart the elevated server (UAC elevates without prompting on this host).
