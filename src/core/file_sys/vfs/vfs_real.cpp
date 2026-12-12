@@ -327,16 +327,29 @@ bool RealVfsFilesystem::DeleteDirectory(std::string_view path_) {
     return FS::RemoveDirRecursively(path);
 }
 
-void RealVfsFilesystem::RefreshReferenceLocked(FileReference& reference, OpenMode perms) {
+std::shared_ptr<FS::IOFile> RealVfsFilesystem::RefreshReference(std::unique_lock<std::mutex>& lk,
+                                                                FileReference& reference,
+                                                                OpenMode perms) {
     // Temporarily remove from list.
     this->RemoveReferenceFromListLocked(reference);
 
-    // Restore file if needed.
-    if (!reference.file && !reference.detached) {
-        this->EvictSingleReferenceLocked();
+    if (reference.file || reference.detached) {
+        this->InsertReferenceIntoListLocked(reference);
+        return reference.file;
+    }
 
-        reference.file = FS::FileOpen(reference.path, ModeFlagsToFileAccessMode(perms),
-                                      FS::FileType::BinaryFile);
+    this->EvictSingleReferenceLocked();
+
+    // Opening a file can block on a slow or disconnected network share, so release list_lock
+    // across it: a scan opening a network file must not stall a boot opening a local one.
+    const std::string path{reference.path};
+    const auto mode{ModeFlagsToFileAccessMode(perms)};
+    lk.unlock();
+    auto file{FS::FileOpen(path, mode, FS::FileType::BinaryFile)};
+    lk.lock();
+
+    if (!reference.detached && !reference.file) {
+        reference.file = std::move(file);
         if (reference.file) {
             num_open_files++;
         }
@@ -344,6 +357,7 @@ void RealVfsFilesystem::RefreshReferenceLocked(FileReference& reference, OpenMod
 
     // Reinsert into list.
     this->InsertReferenceIntoListLocked(reference);
+    return reference.file;
 }
 
 void RealVfsFilesystem::DropReference(FileReference& reference) {
@@ -488,18 +502,20 @@ std::string RealVfsFile::GetName() const {
 }
 
 std::size_t RealVfsFile::GetSize() const {
-    std::scoped_lock lk{base.list_lock};
+    std::unique_lock lk{base.list_lock};
     if (reference->size && !reference->detached) {
         return *reference->size;
     }
-    base.RefreshReferenceLocked(*reference, perms);
-    return reference->file ? reference->file->GetSize() : 0;
+    const auto file{base.RefreshReference(lk, *reference, perms)};
+    // File size lookups touch the filesystem, so query them outside list_lock as well.
+    lk.unlock();
+    return file ? file->GetSize() : 0;
 }
 
 bool RealVfsFile::Resize(std::size_t new_size) {
-    std::scoped_lock lk{base.list_lock};
+    std::unique_lock lk{base.list_lock};
     reference->size.reset();
-    base.RefreshReferenceLocked(*reference, perms);
+    base.RefreshReference(lk, *reference, perms);
     return reference->file ? reference->file->SetSize(new_size) : false;
 }
 
@@ -526,8 +542,7 @@ std::size_t RealVfsFile::Read(u8* data, std::size_t length, std::size_t offset) 
         {
             std::unique_lock lk{base.list_lock};
             base.reads_cv.wait(lk, [&] { return reference->pending_closes == 0; });
-            base.RefreshReferenceLocked(*reference, perms);
-            io_file = reference->file;
+            io_file = base.RefreshReference(lk, *reference, perms);
             if (io_file) {
                 reference->active_reads++;
             }
@@ -545,8 +560,8 @@ std::size_t RealVfsFile::Read(u8* data, std::size_t length, std::size_t offset) 
         }
         return read;
     }
-    std::scoped_lock lk{base.list_lock};
-    base.RefreshReferenceLocked(*reference, perms);
+    std::unique_lock lk{base.list_lock};
+    base.RefreshReference(lk, *reference, perms);
     if (!reference->file || !reference->file->Seek(static_cast<s64>(offset))) {
         return 0;
     }
@@ -554,9 +569,9 @@ std::size_t RealVfsFile::Read(u8* data, std::size_t length, std::size_t offset) 
 }
 
 std::size_t RealVfsFile::Write(const u8* data, std::size_t length, std::size_t offset) {
-    std::scoped_lock lk{base.list_lock};
+    std::unique_lock lk{base.list_lock};
     reference->size.reset();
-    base.RefreshReferenceLocked(*reference, perms);
+    base.RefreshReference(lk, *reference, perms);
     if (!reference->file || !reference->file->Seek(static_cast<s64>(offset))) {
         return 0;
     }
