@@ -47,6 +47,12 @@ Deleted in the second pass: `test/nx2-dec8` (its docs are on `test/nx2-dec9`), `
 The default branch is a mirror of upstream. Do not commit workspace changes to it: put them on
 `test/nx2-dec9` so a later sync can force-push `nx2` back to upstream's tip without losing work.
 
+### Local clone
+
+The local clone carries the same seven branches. Review refs for other people's PRs are fetched on
+ demand and deleted afterwards (git fetch upstream pull/<n>/head:pr<n>), so no pr<n> branches are kept.
+`git fetch --all --prune` plus `git branch -D <branch>` for anything whose remote is gone.
+
 ## Build trees
 
 | Directory | Toolchain | Purpose |
