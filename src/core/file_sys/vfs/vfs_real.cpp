@@ -404,10 +404,19 @@ void RealVfsFilesystem::CloseCachedReferenceLocked(std::unique_lock<std::mutex>&
         }
         FileReference* const ref = it->second.reference;
         if (ref->opening) {
-            // An open is in flight with the reference off the list. Let it finish and install
-            // (or fail to install) its handle before deciding whether there is one to close, so
-            // a handle opened before this replacement is never left published.
+            // An open is in flight with the reference off the list. Keep the file alive across
+            // the wait: the opener may release the last owner before we reacquire list_lock, and
+            // DropReference would then free the reference under the predicate. Let it finish and
+            // install (or fail to install) its handle before deciding whether there is one to
+            // close. Release the owner outside the lock so its destructor cannot relock.
+            auto keep_alive = it->second.file.lock();
+            if (!keep_alive) {
+                return;
+            }
             reads_cv.wait(lk, [&] { return !ref->opening; });
+            lk.unlock();
+            keep_alive.reset();
+            lk.lock();
             continue;
         }
         if (!ref->file) {
