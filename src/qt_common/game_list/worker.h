@@ -49,7 +49,7 @@ public:
     explicit GameListWorker(std::shared_ptr<FileSys::VfsFilesystem> vfs_,
                             FileSys::ManualContentProvider* provider_,
                             QVector<UISettings::GameDir>& game_dirs_,
-                            const PlayTime::PlayTimeManager& play_time_manager_,
+                            std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager_,
                             Core::System& system_, QStringList changed_paths = {},
                             bool publish_snapshot = true);
     ~GameListWorker() override;
@@ -97,7 +97,7 @@ private:
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
     QVector<UISettings::GameDir> game_dirs;
-    const PlayTime::PlayTimeManager& play_time_manager;
+    std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager;
     QStringList changed_paths;
     bool publish_snapshot;
 

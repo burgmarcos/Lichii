@@ -29,10 +29,10 @@
 
 GameListModel::GameListModel(std::shared_ptr<FileSys::VfsFilesystem> vfs_,
                              FileSys::ManualContentProvider* provider_,
-                             const PlayTime::PlayTimeManager& play_time_manager_,
+                             std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager_,
                              Core::System& system_, QObject* parent)
     : QStandardItemModel{parent}, vfs{std::move(vfs_)}, provider{provider_},
-      play_time_manager{play_time_manager_}, system{system_} {
+      play_time_manager{std::move(play_time_manager_)}, system{system_} {
     watcher = new QFileSystemWatcher(this);
     external_watcher = new QFileSystemWatcher(this);
 
@@ -294,7 +294,7 @@ void GameListModel::SetFolderSize(const QString& game_path, u64 size_bytes) {
 }
 
 void GameListModel::UpdatePlayTime(u64 program_id) {
-    const auto seconds = play_time_manager.GetPlayTime(program_id);
+    const auto seconds = play_time_manager->GetPlayTime(program_id);
     const auto update = [&](QStandardItem* parent) {
         for (int row = 0; row < parent->rowCount(); ++row) {
             auto* game = parent->child(row, COLUMN_NAME);

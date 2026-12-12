@@ -330,6 +330,14 @@ bool RealVfsFilesystem::DeleteDirectory(std::string_view path_) {
 std::shared_ptr<FS::IOFile> RealVfsFilesystem::RefreshReference(std::unique_lock<std::mutex>& lk,
                                                                 FileReference& reference,
                                                                 OpenMode perms) {
+    if (reference.opening) {
+        // Another thread took this reference off the list and is opening it. The intrusive list
+        // cannot link the node twice, so wait for it to be reinserted instead of removing it
+        // again.
+        reads_cv.wait(lk, [&] { return !reference.opening; });
+        return reference.file;
+    }
+
     // Temporarily remove from list.
     this->RemoveReferenceFromListLocked(reference);
 
@@ -338,6 +346,7 @@ std::shared_ptr<FS::IOFile> RealVfsFilesystem::RefreshReference(std::unique_lock
         return reference.file;
     }
 
+    reference.opening = true;
     this->EvictSingleReferenceLocked();
 
     // Opening a file can block on a slow or disconnected network share, so release list_lock
@@ -348,6 +357,7 @@ std::shared_ptr<FS::IOFile> RealVfsFilesystem::RefreshReference(std::unique_lock
     auto file{FS::FileOpen(path, mode, FS::FileType::BinaryFile)};
     lk.lock();
 
+    reference.opening = false;
     if (!reference.detached && !reference.file) {
         reference.file = std::move(file);
         if (reference.file) {
@@ -357,6 +367,7 @@ std::shared_ptr<FS::IOFile> RealVfsFilesystem::RefreshReference(std::unique_lock
 
     // Reinsert into list.
     this->InsertReferenceIntoListLocked(reference);
+    reads_cv.notify_all();
     return reference.file;
 }
 
@@ -392,6 +403,13 @@ void RealVfsFilesystem::CloseCachedReferenceLocked(std::unique_lock<std::mutex>&
             return;
         }
         FileReference* const ref = it->second.reference;
+        if (ref->opening) {
+            // An open is in flight with the reference off the list. Let it finish and install
+            // (or fail to install) its handle before deciding whether there is one to close, so
+            // a handle opened before this replacement is never left published.
+            reads_cv.wait(lk, [&] { return !ref->opening; });
+            continue;
+        }
         if (!ref->file) {
             return;
         }
@@ -507,9 +525,19 @@ std::size_t RealVfsFile::GetSize() const {
         return *reference->size;
     }
     const auto file{base.RefreshReference(lk, *reference, perms)};
-    // File size lookups touch the filesystem, so query them outside list_lock as well.
+    if (!file) {
+        return 0;
+    }
+    // File size lookups touch the filesystem, so query them outside list_lock. Count the lookup
+    // as an active read so eviction cannot close the stream underneath it.
+    reference->active_reads++;
     lk.unlock();
-    return file ? file->GetSize() : 0;
+    const std::size_t size{file->GetSize()};
+    lk.lock();
+    if (--reference->active_reads == 0 && reference->pending_closes > 0) {
+        base.reads_cv.notify_all();
+    }
+    return size;
 }
 
 bool RealVfsFile::Resize(std::size_t new_size) {

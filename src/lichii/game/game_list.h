@@ -77,7 +77,7 @@ class GameList : public QWidget {
 public:
     explicit GameList(std::shared_ptr<FileSys::VfsFilesystem> vfs_,
                       FileSys::ManualContentProvider* provider_,
-                      PlayTime::PlayTimeManager& play_time_manager_, Core::System& system_,
+                      std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager_, Core::System& system_,
                       MainWindow* parent = nullptr);
     ~GameList() override;
 
@@ -223,7 +223,7 @@ private:
     int vertical_scroll_target = 0;
     int horizontal_scroll_target = 0;
 
-    const PlayTime::PlayTimeManager& play_time_manager;
+    std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager;
     Core::System& system;
 
     bool m_isTreeMode = true;

@@ -625,7 +625,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     discord_rpc->Update();
 
-    play_time_manager = std::make_unique<PlayTime::PlayTimeManager>();
+    play_time_manager = std::make_shared<PlayTime::PlayTimeManager>();
 
     InitializeWidgets();
     InitializeDebugWidgets();
@@ -1319,7 +1319,7 @@ void MainWindow::InitializeWidgets() {
     frame->addWidget(running_title_bar);
     frame->addWidget(content, 1);
 
-    game_list = new GameList(QtCommon::vfs, QtCommon::provider.get(), *play_time_manager,
+    game_list = new GameList(QtCommon::vfs, QtCommon::provider.get(), play_time_manager,
                              *QtCommon::system, this);
     game_list_placeholder = new GameListPlaceholder(this);
     ui->menu_View->removeAction(ui->action_Show_Filter_Bar);

@@ -593,11 +593,11 @@ bool SameRows(const Scan::Cache& a, const Scan::Cache& b) {
 GameListWorker::GameListWorker(FileSys::VirtualFilesystem vfs_,
                                FileSys::ManualContentProvider* provider_,
                                QVector<UISettings::GameDir>& game_dirs_,
-                               const PlayTime::PlayTimeManager& play_time_manager_,
+                               std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager_,
                                Core::System& system_, QStringList changed_paths_,
                                bool publish_snapshot_)
     : vfs{std::move(vfs_)}, provider{provider_}, game_dirs{game_dirs_},
-      play_time_manager{play_time_manager_}, changed_paths{std::move(changed_paths_)},
+      play_time_manager{std::move(play_time_manager_)}, changed_paths{std::move(changed_paths_)},
       publish_snapshot{publish_snapshot_},
       system{system_} {
     // We want the game list to manage our lifetime.
@@ -1029,7 +1029,7 @@ void GameListWorker::PublishRows(const Scan::Cache& cache, bool reset) {
             game_dir, i, source.directories.value(source.path).present,
             InstalledType(source.path).value_or(GameListItemType::CustomDir));
         const auto publish = [&](const Scan::Row& row) {
-            folder.rows.push_back(std::make_unique<PendingRow>(MakeGameListEntry(row, play_time_manager)));
+            folder.rows.push_back(std::make_unique<PendingRow>(MakeGameListEntry(row, *play_time_manager)));
         };
         for (const auto& row : source.installed_rows) {
             if (stop_requested) {
@@ -1329,7 +1329,7 @@ void GameListWorker::run() {
         auto staged = std::make_shared<std::vector<std::unique_ptr<PendingRow>>>();
         FileSys::GameListApplicationPaths paths;
         for (const auto& row : rows) {
-            staged->push_back(std::make_unique<PendingRow>(MakeGameListEntry(row, play_time_manager)));
+            staged->push_back(std::make_unique<PendingRow>(MakeGameListEntry(row, *play_time_manager)));
             if (row.can_forward && row.program_id != 0) {
                 paths.try_emplace(row.program_id, row.path.toStdString());
             }

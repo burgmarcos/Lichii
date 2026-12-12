@@ -590,7 +590,7 @@ private:
     std::unique_ptr<Ui::MainWindow> ui;
 
     std::unique_ptr<DiscordRPC::DiscordInterface> discord_rpc;
-    std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;
+    std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager;
     std::shared_ptr<InputCommon::InputSubsystem> input_subsystem;
     std::chrono::steady_clock::time_point last_controller_autodetect{};
     std::string controller_autodetect_key;

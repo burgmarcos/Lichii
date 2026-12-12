@@ -26,6 +26,7 @@ struct FileReference : public Common::IntrusiveListBaseNode<FileReference> {
     std::string path;
     std::optional<u64> size;
     std::shared_ptr<Common::FS::IOFile> file{};
+    bool opening{}; ///< A thread is opening the file with this reference off the list.
     bool pending_close_error{};
     bool detached{};
     bool wrote{};

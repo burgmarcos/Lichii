@@ -154,10 +154,10 @@ private:
 };
 
 GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvider* provider_,
-                   PlayTime::PlayTimeManager& play_time_manager_, Core::System& system_,
-                   MainWindow* parent)
+                   std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager_,
+                   Core::System& system_, MainWindow* parent)
     : QWidget{parent}, vfs{std::move(vfs_)}, provider{provider_},
-      play_time_manager{play_time_manager_}, system{system_} {
+      play_time_manager{std::move(play_time_manager_)}, system{system_} {
 
     setObjectName(QStringLiteral("spotlightGameList"));
     this->main_window = parent;

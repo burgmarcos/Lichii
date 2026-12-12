@@ -42,7 +42,7 @@ public:
 
     explicit GameListModel(std::shared_ptr<FileSys::VfsFilesystem> vfs_,
                            FileSys::ManualContentProvider* provider_,
-                           const PlayTime::PlayTimeManager& play_time_manager_,
+                           std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager_,
                            Core::System& system_, QObject* parent = nullptr);
     ~GameListModel() override;
 
@@ -132,7 +132,7 @@ private:
 
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
-    const PlayTime::PlayTimeManager& play_time_manager;
+    std::shared_ptr<PlayTime::PlayTimeManager> play_time_manager;
     Core::System& system;
 
     std::unique_ptr<GameListWorker> current_worker;
