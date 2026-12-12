@@ -2906,14 +2906,11 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
     disconnect(startup_qlaunch_connection);
     boot_in_progress = true;
-    if (boot_scan_stalled) {
-        // The worker only notices a stop between filesystem calls, so let it finish in the
-        // background instead of holding the GUI on a scan that is already past its deadline.
-        boot_scan_stalled = false;
-        game_list->DetachWorker();
-    } else {
-        game_list->SetScanEnabled(false);
-    }
+    // The worker only notices a stop between filesystem calls, so let it finish in the background
+    // instead of holding the GUI on it: a completed scan can still be saving its cache or sizing
+    // loose dumps, and a scan past the failsafe can be waiting on a network share.
+    boot_scan_stalled = false;
+    game_list->DetachWorker();
     QElapsedTimer boot_timer;
     boot_timer.start();
     SCOPE_EXIT {
