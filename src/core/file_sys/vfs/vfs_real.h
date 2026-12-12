@@ -94,7 +94,8 @@ private:
                                   OpenMode perms = OpenMode::Read);
 
 private:
-    VirtualFile OpenFileLocked(const std::string& path, std::optional<u64> size, OpenMode perms);
+    VirtualFile OpenFileLocked(const std::string& path, std::optional<u64> size, OpenMode perms,
+                               bool exists_checked = false);
     bool RenameFileLocked(std::unique_lock<std::mutex>& lk, const std::string& old_path,
                           const std::string& new_path);
     Result DeleteFileWithResult(std::string_view path);

@@ -123,12 +123,25 @@ VfsEntryType RealVfsFilesystem::GetEntryType(std::string_view path_) const {
 VirtualFile RealVfsFilesystem::OpenFileFromEntry(std::string_view path_, std::optional<u64> size,
                                                  OpenMode perms) {
     const auto path = FS::SanitizePath(path_, FS::DirectorySeparator::PlatformDefault);
+    {
+        std::scoped_lock lk{list_lock};
+        if (const auto it = cache.find(path); it != cache.end()) {
+            if (auto file = it->second.file.lock(); file) {
+                return file;
+            }
+        }
+    }
+    // Existence checks can block on a slow or disconnected network share. Check before taking
+    // list_lock so a scan waiting there cannot stall a boot opening a local file.
+    if (!size && !FS::IsFile(path)) {
+        return nullptr;
+    }
     std::scoped_lock lk{list_lock};
-    return OpenFileLocked(path, size, perms);
+    return OpenFileLocked(path, size, perms, true);
 }
 
 VirtualFile RealVfsFilesystem::OpenFileLocked(const std::string& path, std::optional<u64> size,
-                                              OpenMode perms) {
+                                              OpenMode perms, bool exists_checked) {
     if (auto it = cache.find(path); it != cache.end()) {
         if (auto file = it->second.file.lock(); file) {
             return file;
@@ -137,7 +150,7 @@ VirtualFile RealVfsFilesystem::OpenFileLocked(const std::string& path, std::opti
         DetachReferenceLocked(it);
     }
 
-    if (!size && !FS::IsFile(path)) {
+    if (!size && !exists_checked && !FS::IsFile(path)) {
         return nullptr;
     }
 
@@ -178,7 +191,7 @@ VirtualFile RealVfsFilesystem::CreateFile(std::string_view path_, OpenMode perms
         entry->second.reference->size.reset();
         DetachReferenceLocked(entry);
     }
-    return OpenFileLocked(path, {}, perms);
+    return OpenFileLocked(path, {}, perms, true);
 }
 
 VirtualFile RealVfsFilesystem::CopyFile(std::string_view old_path_, std::string_view new_path_) {
@@ -193,7 +206,7 @@ VirtualFile RealVfsFilesystem::MoveFile(std::string_view old_path_, std::string_
     if (!RenameFileLocked(lk, old_path, new_path)) {
         return nullptr;
     }
-    return OpenFileLocked(new_path, {}, OpenMode::ReadWrite);
+    return OpenFileLocked(new_path, {}, OpenMode::ReadWrite, true);
 }
 
 std::error_code RealVfsFilesystem::ReplaceFileContents(const std::filesystem::path& staging,
