@@ -1908,8 +1908,13 @@ TEST_CASE("Fast Fusion logged opcode support keeps nearby unsupported modes reje
     reject(CapturedHalfConversion, 15);
     reject(CapturedHalfFloor, 9);
     reject(CapturedHalfFloor, 12);
-    reject(CapturedIntegerHalf, 10);
-    reject(CapturedIntegerHalf, 14);
+    // The signed and rounded I2F.F16.U32 forms are now supported: the destination size and the
+    // source size select the conversion, and the rounding mode reaches Maxwell's bits 39-40.
+    for (const u32 bit : {10U, 14U}) {
+        auto converted = CapturedIntegerHalf;
+        converted.words[2] ^= 1U << bit;
+        CHECK(LowerToMaxwell(std::array{UniformBank, converted, Exit}));
+    }
     reject(CapturedFloatUp, 15);
     for (const auto instruction : {CapturedHalfTrunc, CapturedHalfRound}) {
         reject(instruction, 13);

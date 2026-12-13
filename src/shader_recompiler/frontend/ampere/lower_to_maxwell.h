@@ -519,9 +519,25 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 mov_imm(scratch, insn.words[1]);
                 reg = scratch;
             } else if (kind == 2) {
-                if (!valid_cbuf()) { operand_error = "native constant buffer address"; return 255; }
-                emit(0x4c98000000000000ULL | predicate | scratch | (u64{15} << 39) | cbuf());
-                reg = scratch;
+                if (insn.Bits(91, 1)) {
+                    // Indexed constant buffer: bits 32-39 name the register added to the byte
+                    // offset. Maxwell's LDC takes it as an index register.
+                    if (bank() >= 18 || !indexed_cbuf_in_range()) {
+                        operand_error = "native indexed constant buffer address";
+                        return 255;
+                    }
+                    emit(0xef90000000000000ULL | predicate | scratch |
+                         (u64{insn.Bits(32, 8)} << 8) | (u64{cbuf_offset()} << 20) |
+                         (u64{bank()} << 36) | (u64{4} << 48));
+                    reg = scratch;
+                } else {
+                    if (!valid_cbuf()) {
+                        operand_error = "native constant buffer address";
+                        return 255;
+                    }
+                    emit(0x4c98000000000000ULL | predicate | scratch | (u64{15} << 39) | cbuf());
+                    reg = scratch;
+                }
             }
             if (absolute || negate) {
                 if (reg != scratch) emit(0x5c98000000000000ULL | predicate | scratch | (u64{reg} << 20) | (u64{15} << 39));
@@ -2815,8 +2831,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                            dest + 2 > register_limit || second_dest + 2 > register_limit ||
                            (second_dest < dest + 2 && dest < second_dest + 2) ||
                            (insn.words[3] & 0xc00001ffU))) ||
-                (half && (bindless || offsets || !insn.Bits(60, 1) || insn.Bits(80, 1) ||
-                          insn.Bits(91, 1) ||
+                (half && (!insn.Bits(60, 1) || insn.Bits(80, 1) ||
+                          (!bindless && insn.Bits(91, 1)) ||
                           (source_b != 255 && source_b >= register_limit) ||
                           dest >= register_limit ||
                           // Up to two taps pack into dest alone (mask 3 with no second register).
@@ -3205,7 +3221,9 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         }
         case 0x307: case 0xb07: { // FRND.F32, round to an integral floating-point value (0xb07: cbuf)
             if (opcode == 0x307 && (insn.words[2] & ~0xc000U) == 0x00100800U) {
-                if (insn.Bits(24, 8) || (insn.words[1] & ~0x100000ffU) ||
+                // Bit 31 is the source's FTZ modifier; ignoring it keeps denormals, which the
+                // rounding of an integral value does not change.
+                if (insn.Bits(24, 8) || (insn.words[1] & ~0x900000ffU) ||
                     (insn.words[3] & 0xc00001ffU))
                     return fail(index, "native half round mode");
                 emit(base(0x5ca8000000000000ULL) | (u64{1} << 8) | (u64{1} << 10) |
@@ -3372,7 +3390,9 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 restore_predicate();
                 break;
             }
-            if (lane_mask != 15 || (insn.Bits(76, 16) & ~(opcode == 0xc02 ? 0x8000U : 0U)))
+            if (lane_mask != 15 ||
+                (insn.Bits(76, 16) &
+                 ~((opcode == 0xc02 || opcode == 0xa02) ? 0x8000U : 0U)))
                 return fail(index, "native MOV modifiers");
             if (opcode == 0x802) {
                 result.instructions.push_back(base(0x0100000000000000ULL) | (u64{15} << 12) |
@@ -3387,13 +3407,28 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 result.instructions.push_back(base(0x5c98000000000000ULL) | (u64{15} << 39) |
                     (u64{insn.Bits(32, 8)} << 20));
             } else {
-                if (!valid_cbuf() || insn.Bits(62, 2)) return fail(index, "native MOV constant buffer");
-                result.instructions.push_back(base(0x4c98000000000000ULL) | (u64{15} << 39) | cbuf());
+                if (insn.Bits(91, 1)) {
+                    // Indexed constant buffer: bits 32-39 name the register added to the byte
+                    // offset, as for the generic cbuf operand.
+                    if (bank() >= 18 || !indexed_cbuf_in_range() || insn.Bits(62, 2))
+                        return fail(index, "native MOV indexed constant buffer");
+                    result.instructions.push_back(
+                        base(0xef90000000000000ULL) | (u64{insn.Bits(32, 8)} << 8) |
+                        (u64{cbuf_offset()} << 20) | (u64{bank()} << 36) | (u64{4} << 48));
+                } else {
+                    if (!valid_cbuf() || insn.Bits(62, 2))
+                        return fail(index, "native MOV constant buffer");
+                    result.instructions.push_back(base(0x4c98000000000000ULL) | (u64{15} << 39) |
+                                                  cbuf());
+                }
             }
             break;
         }
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23: case 0xc23: case 0xe23: { // FFMA
-            if (insn.Bits(76, 1) || (insn.Bits(81, 11) & ~(opcode == 0xe23 || opcode == 0xc23 ? 0x400U : 0U))) return fail(index, "native FFMA denormal/source mode");
+            if (insn.Bits(76, 1) || (insn.Bits(81, 11) & ~(opcode == 0xe23 || opcode == 0xc23 ||
+                                                            opcode == 0xa23 || opcode == 0x623
+                                                                ? 0x400U
+                                                                : 0U))) return fail(index, "native FFMA denormal/source mode");
             const u32 a = operand(0), b = operand(1), c = operand(2);
             emit(base(0x5980000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) | (u64{c} << 39) |
                 (u64{insn.Bits(77, 1)} << 50) | (u64{insn.Bits(78, 2)} << 51) | (u64{insn.Bits(80, 1)} << 53));
@@ -3401,8 +3436,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         }
         case 0x220: case 0x820: case 0xa20: case 0xc20: { // FMUL
             const u32 scale = insn.Bits(84, 3);
+            const u32 form = insn.Bits(9, 3);
+            const bool indexed_cbuf = (form == 3 || form == 5) && insn.Bits(91, 1);
             if (insn.Bits(76, 1) || scale == 0 || insn.Bits(81, 3) ||
-                insn.Bits(87, 4) || insn.Bits(91, 1) != static_cast<u32>(opcode == 0xc20) ||
+                insn.Bits(87, 4) ||
+                (opcode == 0xc20 ? !insn.Bits(91, 1)
+                                 : (insn.Bits(91, 1) && !indexed_cbuf)) ||
                 (scale != 4 && (!insn.Bits(80, 1) || insn.Bits(78, 2))))
                 return fail(index, "native FMUL scale/mode");
             const u32 a = operand(0), b = operand(1);
@@ -3411,7 +3450,11 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x221: case 0x421: case 0x621: case 0x821: case 0xa21: case 0xe21: { // FADD
-            if (insn.Bits(81, 10) || insn.Bits(91, 1) != static_cast<u32>(opcode == 0xe21))
+            const u32 form = insn.Bits(9, 3);
+            const bool indexed_cbuf = (form == 3 || form == 5) && insn.Bits(91, 1);
+            if (insn.Bits(81, 10) ||
+                (opcode == 0xe21 ? !insn.Bits(91, 1)
+                                 : (insn.Bits(91, 1) && !indexed_cbuf)))
                 return fail(index, "native FADD mode");
             const u32 a = operand(0), b = operand(insn.Bits(9, 3) == 2 || insn.Bits(9, 3) == 3 || insn.Bits(9, 3) == 7 ? 2 : 1);
             emit(base(0x5c58000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) |
@@ -3419,7 +3462,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x209: case 0x809: case 0xa09: case 0xc09: { // FMNMX, including a uniform source
-            if (insn.Bits(74, 6) || insn.Bits(82, 5) || (opcode != 0xc09 && insn.Bits(91, 1)))
+            if (insn.Bits(74, 6) || insn.Bits(82, 5) ||
+                (opcode == 0xc09 ? false : (insn.Bits(91, 1) && opcode != 0xa09)))
                 return fail(index, "native floating min/max mode");
             const u32 a = operand(0), b = operand(1);
             // .NAN (bit 81): an unordered pair gives the canonical NaN. R252 = ~0 when both are numbers.
@@ -3640,6 +3684,17 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     return fail(index, "native scalar integer-to-float conversion mode");
                 emit(base(0x5cb8000000000000ULL) | (u64{half ? 1U : 2U} << 8) | (u64{2} << 10) |
                      (u64{1} << 13) | (u64{source} << 20) | (u64{half ? 0U : 2U} << 39));
+                break;
+            }
+            if (opcode == 0x306 &&
+                (insn.words[2] & ~(0x400U | 0xc000U)) == 0x00200800U) {
+                // I2F.F16.{U,S}32: destination size 1 (F16) and source size 2 (32-bit), so the
+                // source has no byte selector.
+                if (insn.Bits(24, 8) || insn.Bits(60, 2) || (insn.words[1] & 0xffffff00U) ||
+                    (insn.words[3] & 0xc00001ffU) || source == ~0U)
+                    return fail(index, "native scalar integer-to-float conversion mode");
+                emit(base(0x5cb8000000000000ULL) | (u64{1} << 8) | (u64{2} << 10) |
+                     (is_signed << 13) | (u64{source} << 20) | (u64{insn.Bits(78, 2)} << 39));
                 break;
             }
             if (((opcode == 0x306 && (insn.words[2] & ~0x400U) == 0x00101000) ||
