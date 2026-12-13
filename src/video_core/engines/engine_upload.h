@@ -3,6 +3,7 @@
 #pragma once
 
 #include <span>
+#include <vector>
 
 #include "common/bit_field.h"
 #include "common/common_types.h"
@@ -74,7 +75,7 @@ public:
 
     void SetNativePartialTransfers(bool enabled) { native_partial = enabled; }
     [[nodiscard]] bool CanFastLinearBatch() const noexcept {
-        return native_partial && is_linear && regs.line_count == 1;
+        return native_partial && is_linear && line_count == 1 && copy_size != 0;
     }
     void ProcessExec(bool is_linear_);
     void ProcessData(u32 data, bool is_last_call);
@@ -92,13 +93,15 @@ public:
     }
 
 private:
-    void ProcessData(std::span<const u8> read_buffer);
+    void ProcessData(std::span<const u8> data, bool is_last_call);
+    void WriteData(std::span<const u8> read_buffer);
 
     bool native_partial{};
-    u32 flushed_offset{};
+    u32 line_length{};
+    u32 line_count{};
     u32 write_offset = 0;
     u32 copy_size = 0;
-    Common::ScratchBuffer<u8> inner_buffer;
+    std::vector<u8> pending_data;
     Common::ScratchBuffer<u8> tmp_buffer;
     bool is_linear = false;
     Registers& regs;

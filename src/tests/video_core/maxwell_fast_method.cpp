@@ -338,7 +338,7 @@ std::array<u32, 3> Encode(const Mme& fields) {
     return {bits[2], bits[1], bits[0]};
 }
 
-/// Records the invalidations MemoryManager::FlushCaching hands over.
+/// Records memory operations handed to the rasterizer.
 class InvalidationRecorder final : public VideoCore::RasterizerInterface {
 public:
     using Ranges = std::vector<std::pair<DAddr, std::size_t>>;
@@ -389,10 +389,14 @@ public:
     Tegra::Engines::AccelerateDMAInterface& AccessAccelerateDMA() override {
         std::terminate();
     }
-    void AccelerateInlineToMemory(GPUVAddr, size_t, std::span<const u8>) override {}
+    void AccelerateInlineToMemory(GPUVAddr address, size_t size, std::span<const u8> data) override {
+        REQUIRE(size == data.size());
+        inline_writes.emplace_back(address, std::vector<u8>(data.begin(), data.end()));
+    }
 
     Ranges inner;
     Ranges constant_data;
+    std::vector<std::pair<GPUVAddr, std::vector<u8>>> inline_writes;
 };
 
 /// A Turing MME instruction that sends the next macro parameter to `method` (as in
@@ -402,6 +406,66 @@ std::array<u32, 3> FifoInstruction(u32 method, bool end) {
 }
 
 } // Anonymous namespace
+
+TEST_CASE("Inline uploads write only received bytes", "[video_core][inline_upload]") {
+    Fixture f;
+    InvalidationRecorder rasterizer;
+    Tegra::Engines::Upload::Registers regs{.line_length_in = 4, .line_count = 2, .dest = {}};
+    regs.dest.address_low = 0x1000;
+    regs.dest.pitch = 16;
+    Tegra::Engines::Upload::State upload{f.memory, regs};
+    upload.BindRasterizer(&rasterizer);
+    const std::array<u32, 2> words{0x11223344, 0x55667788};
+    const auto* bytes = reinterpret_cast<const u8*>(words.data());
+
+    SECTION("A short batch and scalar data become two pitched rows") {
+        upload.ProcessExec(true);
+        upload.ProcessData(words.data(), 1);
+        CHECK(rasterizer.inline_writes.empty());
+        upload.ProcessData(words[1], true);
+        REQUIRE(rasterizer.inline_writes.size() == 2);
+        CHECK(rasterizer.inline_writes[0].first == 0x1000);
+        CHECK(rasterizer.inline_writes[0].second == std::vector<u8>(bytes, bytes + 4));
+        CHECK(rasterizer.inline_writes[1].first == 0x1010);
+        CHECK(rasterizer.inline_writes[1].second == std::vector<u8>(bytes + 4, bytes + 8));
+        upload.ProcessData(words.data(), words.size());
+        CHECK(rasterizer.inline_writes.size() == 2);
+    }
+    SECTION("Exec discards an incomplete scalar transfer") {
+        upload.ProcessExec(true);
+        upload.ProcessData(words[0], true);
+        CHECK(rasterizer.inline_writes.empty());
+        upload.ProcessExec(true);
+        upload.ProcessData(words[1], true);
+        CHECK(rasterizer.inline_writes.empty());
+    }
+    SECTION("An inconsistent or unrepresentable geometry writes nothing") {
+        upload.ProcessExec(true);
+        ++regs.line_count;
+        upload.ProcessData(words.data(), words.size());
+        CHECK(rasterizer.inline_writes.empty());
+
+        regs.line_count = 2;
+        regs.line_length_in = 1U << 31;
+        upload.ProcessExec(true);
+        CHECK(upload.GetUploadSize() == 0);
+        upload.ProcessData(words[0], true);
+        CHECK(rasterizer.inline_writes.empty());
+    }
+    SECTION("Native single line uploads flush partial data and trim the final word") {
+        regs.line_count = 1;
+        regs.line_length_in = 5;
+        upload.SetNativePartialTransfers(true);
+        upload.ProcessExec(true);
+        upload.ProcessData(words[0], true);
+        REQUIRE(rasterizer.inline_writes.size() == 1);
+        CHECK(rasterizer.inline_writes[0].second == std::vector<u8>(bytes, bytes + 4));
+        upload.ProcessData(words.data() + 1, 1);
+        REQUIRE(rasterizer.inline_writes.size() == 2);
+        CHECK(rasterizer.inline_writes[1].first == 0x1004);
+        CHECK(rasterizer.inline_writes[1].second == std::vector<u8>(bytes + 4, bytes + 5));
+    }
+}
 
 TEST_CASE("Maxwell3D fast method dispatch matches CallMethod on random method streams",
           "[video_core][maxwell_fast_method]") {
