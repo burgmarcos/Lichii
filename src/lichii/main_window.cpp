@@ -177,11 +177,6 @@
 
 // These are wrappers to avoid the calls to CreateDirectory and CreateFile because of the Windows
 // defines.
-static FileSys::VirtualDir VfsFilesystemCreateDirectoryWrapper(const std::string& path,
-                                                               FileSys::OpenMode mode) {
-    return QtCommon::vfs->CreateDirectory(path, mode);
-}
-
 static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::VirtualDir& dir,
                                                           const std::string& path) {
     return dir->CreateFile(path);
@@ -4122,24 +4117,21 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
         romfs = pm.PatchRomFS(base_nca.get(), base_nca->GetRomFS(), type, packed_update_raw, false);
     }
 
-    const auto dump_dir =
-        choice->target == DumpRomFSTarget::Normal
-            ? Common::FS::GetEdenPath(Common::FS::EdenPath::DumpDir)
-            : Common::FS::GetEdenPath(Common::FS::EdenPath::SDMCDir) / "atmosphere" / "contents";
-    const auto romfs_dir = fmt::format("{:016X}/romfs", title_id);
-
-    const auto path = Common::FS::PathToUTF8String(dump_dir / romfs_dir);
-
-    const auto out = VfsFilesystemCreateDirectoryWrapper(path, FileSys::OpenMode::ReadWrite);
-
-    if (out == nullptr) {
+    const auto extracted = romfs ? FileSys::ExtractRomFS(romfs) : nullptr;
+    if (!extracted) {
         failed();
-        QtCommon::vfs->DeleteDirectory(path);
         return;
     }
 
-    const auto extracted = FileSys::ExtractRomFS(romfs);
-    if (extracted == nullptr) {
+    const bool normal = choice->target == DumpRomFSTarget::Normal;
+    const auto& dump_base = Common::FS::GetEdenPath(
+        normal ? Common::FS::EdenPath::DumpDir : Common::FS::EdenPath::SDMCDir);
+    const auto romfs_dir =
+        fmt::format("{}{:016X}/romfs", normal ? "" : "atmosphere/contents/", title_id);
+    const auto path = Common::FS::PathToUTF8String(dump_base / romfs_dir);
+    const auto out = QtCommon::vfs->CreateExtractionDirectory(
+        Common::FS::PathToUTF8String(dump_base), romfs_dir);
+    if (!out) {
         failed();
         return;
     }
