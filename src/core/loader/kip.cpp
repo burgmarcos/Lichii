@@ -3,22 +3,27 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
 #include <cstring>
-#include "common/settings.h"
+#include <limits>
+
 #include "common/random.h"
+#include "common/settings.h"
+#include "core/core.h"
 #include "core/file_sys/kernel_executable.h"
 #include "core/file_sys/program_metadata.h"
 #include "core/hle/kernel/code_set.h"
-#include "core/hle/kernel/k_page_table.h"
+#include "core/hle/kernel/k_memory_manager.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/kernel.h"
 #include "core/loader/kip.h"
 #include "core/memory.h"
 
 namespace Loader {
 
 namespace {
-constexpr u32 PageAlignSize(u32 size) {
-    return static_cast<u32>((size + Core::Memory::LICHII_PAGEMASK) & ~Core::Memory::LICHII_PAGEMASK);
+constexpr u64 PageAlignSize(u64 size) {
+    return (size + Core::Memory::LICHII_PAGEMASK) & ~Core::Memory::LICHII_PAGEMASK;
 }
 } // Anonymous namespace
 
@@ -45,8 +50,7 @@ FileType AppLoader_KIP::GetFileType() const {
                                                                          : FileType::Error;
 }
 
-AppLoader::LoadResult AppLoader_KIP::Load(Kernel::KProcess& process,
-                                          [[maybe_unused]] Core::System& system) {
+AppLoader::LoadResult AppLoader_KIP::Load(Kernel::KProcess& process, Core::System& system) {
     if (is_loaded) {
         return {ResultStatus::ErrorAlreadyLoaded, {}};
     }
@@ -75,24 +79,62 @@ AppLoader::LoadResult AppLoader_KIP::Load(Kernel::KProcess& process,
                         kip->GetKernelCapabilities());
 
     Kernel::CodeSet codeset;
-    codeset.memory.resize(PageAlignSize(kip->GetBSSOffset()) + kip->GetBSSSize());
-    const auto load_segment = [&codeset](Kernel::CodeSet::Segment& segment, std::span<const u8> data, u32 offset) {
-        segment.addr = offset;
-        segment.offset = offset;
-        segment.size = PageAlignSize(u32(data.size()));
-        std::memcpy(codeset.memory.data() + offset, data.data(), data.size());
-    };
-    load_segment(codeset.CodeSegment(), kip->GetTextSection(), kip->GetTextOffset());
-    load_segment(codeset.RODataSegment(), kip->GetRODataSection(), kip->GetRODataOffset());
-    load_segment(codeset.DataSegment(), kip->GetDataSection(), kip->GetDataOffset());
-    codeset.DataSegment().size += kip->GetBSSSize();
+    const u64 bss_offset = PageAlignSize(kip->GetBSSOffset());
+    const u64 bss_size = PageAlignSize(kip->GetBSSSize());
+    const u64 image_size = bss_offset + bss_size;
+    if (image_size == 0 || image_size > std::numeric_limits<u32>::max() ||
+        image_size > codeset.memory.max_size()) {
+        return {ResultStatus::ErrorBadKIPHeader, {}};
+    }
+
+    const std::array sections{kip->GetTextSection(), kip->GetRODataSection(), kip->GetDataSection()};
+    const std::array offsets{kip->GetTextOffset(), kip->GetRODataOffset(), kip->GetDataOffset()};
+    // Validate both the copied bytes and the page ranges used by LoadModule.
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        if (sections[i].empty()) {
+            continue;
+        }
+        const u32 offset = offsets[i];
+        if ((offset & Core::Memory::LICHII_PAGEMASK) != 0 || offset > bss_offset ||
+            sections[i].size() > bss_offset - offset) {
+            return {ResultStatus::ErrorBadKIPHeader, {}};
+        }
+        codeset.segments[i] = {offset, offset, static_cast<u32>(PageAlignSize(sections[i].size()))};
+    }
+
+    // LoadModule applies one writable range to both .data and .bss.
+    if (bss_size != 0) {
+        auto& data = codeset.DataSegment();
+        if (data.size == 0) {
+            data.offset = static_cast<std::size_t>(bss_offset);
+            data.addr = bss_offset;
+        } else if (data.offset + u64{data.size} != bss_offset) {
+            return {ResultStatus::ErrorBadKIPHeader, {}};
+        }
+        data.size += static_cast<u32>(bss_size);
+    }
+
+    const auto default_metadata = FileSys::ProgramMetadata::GetDefault();
+    const auto pool = static_cast<Kernel::KMemoryManager::Pool>(default_metadata.GetPoolPartition());
+    if (image_size > system.Kernel().MemoryManager().GetSize(pool)) {
+        return {ResultStatus::ErrorBadKIPHeader, {}};
+    }
+
+    codeset.memory.resize(static_cast<std::size_t>(image_size));
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        if (!sections[i].empty()) {
+            std::memcpy(codeset.memory.data() + codeset.segments[i].offset, sections[i].data(),
+                        sections[i].size());
+        }
+    }
 
     // TODO: this is bad form of ASLR, it sucks
     std::uintptr_t aslr_offset = ((::Settings::values.rng_seed_enabled.GetValue()
         ? ::Settings::values.rng_seed.GetValue() : Common::Random::Random64(0)) << 12) & 0xfff000;
 
     // Setup the process code layout
-    if (process.LoadFromMetadata(system.Kernel(), FileSys::ProgramMetadata::GetDefault(), codeset.memory.size(), 0, aslr_offset).IsError()) {
+    if (process.LoadFromMetadata(system.Kernel(), default_metadata, codeset.memory.size(), 0,
+                                 aslr_offset).IsError()) {
         return {ResultStatus::ErrorNotInitialized, {}};
     }
     const VAddr base_address = GetInteger(process.GetEntryPoint());
