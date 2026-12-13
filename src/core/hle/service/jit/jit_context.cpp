@@ -3,7 +3,9 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <map>
 #include <span>
 #include <boost/icl/interval_set.hpp>
@@ -43,6 +45,10 @@ constexpr std::array<u8, 8> SVC0_ARM64 = {
     0xc0, 0x03, 0x5f, 0xd6, // ret
 };
 constexpr size_t STACK_ALIGN = 16;
+
+static constexpr bool ContainsRange(size_t size, u64 offset, size_t width) {
+    return offset <= size && width <= size - offset;
+}
 
 class JITContextImpl;
 
@@ -134,7 +140,7 @@ public:
         T ret{};
         if (boost::icl::contains(mapped_ranges, vaddr)) {
             memory.ReadBlock(vaddr, &ret, sizeof(T));
-        } else if (vaddr + sizeof(T) > local_memory.size()) {
+        } else if (!ContainsRange(local_memory.size(), vaddr, sizeof(T))) {
             LOG_CRITICAL(Service_JIT, "plugin: unmapped read @ {:#016x}", vaddr);
         } else {
             std::memcpy(&ret, local_memory.data() + vaddr, sizeof(T));
@@ -145,12 +151,13 @@ public:
     template <class T>
     bool WriteMemory(u64 vaddr, const T value) {
         if (boost::icl::contains(mapped_ranges, vaddr)) {
-            memory.WriteBlock(vaddr, &value, sizeof(T));
-        } else if (vaddr + sizeof(T) > local_memory.size()) {
-            LOG_CRITICAL(Service_JIT, "plugin: unmapped write @ {:#016x}", vaddr);
-        } else {
-            std::memcpy(local_memory.data() + vaddr, &value, sizeof(T));
+            return memory.WriteBlock(vaddr, &value, sizeof(T));
         }
+        if (!ContainsRange(local_memory.size(), vaddr, sizeof(T))) {
+            LOG_CRITICAL(Service_JIT, "plugin: unmapped write @ {:#016x}", vaddr);
+            return false;
+        }
+        std::memcpy(local_memory.data() + vaddr, &value, sizeof(T));
         return true;
     }
 
@@ -174,32 +181,42 @@ public:
     bool LoadNRO(std::span<const u8> data) {
         relocbase = local_memory.size();
         local_memory.insert(local_memory.end(), data.begin(), data.end());
-        if (FixupRelocations()) {
-            InsertHelperFunctions();
-            InsertStack();
-            return true;
+        if (!FixupRelocations(std::span{local_memory}.subspan(relocbase))) {
+            local_memory.resize(relocbase);
+            return false;
         }
-        return false;
+        InsertHelperFunctions();
+        InsertStack();
+        return true;
     }
 
-    bool FixupRelocations() {
-        // The loaded NRO file has ELF relocations that must be processed before it can run.
-        // Normally this would be processed by RTLD, but in HLE context, we don't have
-        // the linker available, so we have to do it ourselves.
-        const VAddr mod_offset{callbacks->MemoryRead(4, sizeof(u32))};
-        if (callbacks->MemoryRead(mod_offset, sizeof(u32)) != Common::MakeMagic('M', 'O', 'D', '0'))
-            return false;
+    bool FixupRelocations(std::span<u8> image) {
+        // Relocations are applied to the NRO image, before the plugin runs.
+        const auto read = [image](u64 offset, auto& value) {
+            if (!ContainsRange(image.size(), offset, sizeof(value))) {
+                return false;
+            }
+            std::memcpy(&value, image.data() + offset, sizeof(value));
+            return true;
+        };
 
-        // For more info about dynamic entries, see the ELF ABI specification:
-        // https://refspecs.linuxbase.org/elf/gabi4+/ch5.dynamic.html
-        // https://refspecs.linuxbase.org/elf/gabi4+/ch4.reloc.html
-        VAddr dynamic_offset{mod_offset + callbacks->MemoryRead(mod_offset + 4, sizeof(u32))};
-        VAddr rela_dyn = 0, relr_dyn = 0;
-        size_t num_rela = 0, num_relr = 0;
+        u32 mod_offset, mod_magic, dynamic_relative;
+        if (!read(4, mod_offset) || !read(mod_offset, mod_magic) ||
+            mod_magic != Common::MakeMagic('M', 'O', 'D', '0') ||
+            !read(u64{mod_offset} + sizeof(u32), dynamic_relative)) {
+            return false;
+        }
+
+        u64 dynamic_offset = u64{mod_offset} + dynamic_relative;
+        u64 rela_dyn = 0, relr_dyn = 0;
+        u64 num_rela = 0, num_relr = 0;
         while (true) {
-            const auto dyn{callbacks->ReadMemory<Elf64_Dyn>(dynamic_offset)};
-            dynamic_offset += sizeof(Elf64_Dyn);
-            if (!dyn.d_tag) {
+            Elf64_Dyn dyn;
+            if (!read(dynamic_offset, dyn)) {
+                return false;
+            }
+            dynamic_offset += sizeof(dyn);
+            if (dyn.d_tag == ElfDtNull) {
                 break;
             } else if (dyn.d_tag == ElfDtRela) {
                 rela_dyn = dyn.d_un.d_ptr;
@@ -212,33 +229,63 @@ public:
             }
         }
 
-        for (size_t i = 0; i < num_rela; i++) {
-            const auto rela{callbacks->ReadMemory<Elf64_Rela>(rela_dyn + i * sizeof(Elf64_Rela))};
-            if (Elf64RelType(rela.r_info) == ElfAArch64Relative) {
-                const VAddr contents{callbacks->MemoryRead(rela.r_offset, sizeof(u64))};
-                callbacks->MemoryWrite(rela.r_offset, contents + rela.r_addend, sizeof(u64));
+        const auto table_fits = [image](u64 offset, u64 count, size_t entry_size) {
+            return count == 0 ||
+                   (ContainsRange(image.size(), offset, 0) &&
+                    count <= (image.size() - offset) / entry_size);
+        };
+        if (!table_fits(rela_dyn, num_rela, sizeof(Elf64_Rela)) ||
+            !table_fits(relr_dyn, num_relr, sizeof(Elf64_Relr))) {
+            return false;
+        }
+
+        const auto apply = [](std::span<u8> region, u64 offset, u64 addend) {
+            if ((offset & (sizeof(u64) - 1)) != 0) {
+                return false;
+            }
+            u64 contents;
+            if (!ContainsRange(region.size(), offset, sizeof(contents))) {
+                return false;
+            }
+            u8* const target = region.data() + offset;
+            std::memcpy(&contents, target, sizeof(contents));
+            contents += addend;
+            std::memcpy(target, &contents, sizeof(contents));
+            return true;
+        };
+
+        for (u64 i = 0; i < num_rela; i++) {
+            Elf64_Rela rela;
+            if (!read(rela_dyn + i * sizeof(rela), rela) ||
+                (Elf64RelType(rela.r_info) == ElfAArch64Relative &&
+                 !apply(image, rela.r_offset, rela.r_addend))) {
+                return false;
             }
         }
 
-        VAddr relr_where = 0;
-        for (size_t i = 0; i < num_relr; i++) {
-            const auto relr = callbacks->ReadMemory<Elf64_Relr>(relr_dyn + i * sizeof(Elf64_Relr));
-            const auto incr = [&](VAddr where) {
-                callbacks->MemoryWrite(where, callbacks->MemoryRead(where, sizeof(u64)) + relocbase, sizeof(u64));
-            };
+        std::optional<std::span<u8>> relr_window;
+        for (u64 i = 0; i < num_relr; i++) {
+            Elf64_Relr relr;
+            if (!read(relr_dyn + i * sizeof(relr), relr)) {
+                return false;
+            }
             if ((relr & 1) == 0) {
-                // where pointer
-                relr_where = relocbase + relr;
-                incr(relr_where);
-                relr_where += sizeof(Elf64_Addr);
+                if (!apply(image, relr, relocbase)) {
+                    return false;
+                }
+                relr_window = image.subspan(relr + sizeof(Elf64_Addr));
             } else {
-                // bitmap
-                for (int bit = 1; bit < 64; bit++) {
-                    if ((relr & (1ULL << bit)) != 0) {
-                        incr(relr_where + i * sizeof(Elf64_Addr));
+                if (!relr_window) {
+                    return false;
+                }
+                for (size_t bit = 1; bit < 64; bit++) {
+                    if ((relr & (1ULL << bit)) != 0 &&
+                        !apply(*relr_window, (bit - 1) * sizeof(Elf64_Addr), relocbase)) {
+                        return false;
                     }
                 }
-                relr_where += 63 * sizeof(Elf64_Addr);
+                *relr_window = relr_window->subspan(
+                    std::min(relr_window->size(), 63 * sizeof(Elf64_Addr)));
             }
         }
         return true;
