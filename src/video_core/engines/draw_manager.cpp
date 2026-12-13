@@ -85,6 +85,23 @@ void Maxwell3D::DrawManager::ProcessMethodCall(Maxwell3D& maxwell3d, u32 method,
         DrawTexture(maxwell3d);
         break;
     }
+    case MAXWELL3D_REG_INDEX(indirect_draw_params): {
+        // Populate indirect_state from hardware registers when indirect draw setup occurs
+        auto& params = maxwell3d.draw_manager.indirect_state;
+        params.is_byte_count = false;
+        params.is_indexed = maxwell3d.draw_manager.draw_state.draw_indexed;
+        params.include_count = false;
+        params.count_start_address = 0;
+        params.indirect_start_address = maxwell3d.regs.indirect_draw_params.indirect_buffer_address;
+        params.buffer_size = maxwell3d.regs.indirect_draw_params.indirect_buffer_size;
+        params.max_draw_counts = 1;
+        params.stride = 0;
+        break;
+    }
+    case MAXWELL3D_REG_INDEX(draw.begin): {
+        DrawBegin(maxwell3d);
+        break;
+    }
     default:
         break;
     }

@@ -2937,8 +2937,13 @@ public:
                 f32 slope_scale_depth_bias;                                            ///< 0x156C
                 u32 line_anti_alias_enable;                                            ///< 0x1570
                 TexHeader tex_header;                                                  ///< 0x1574
-                INSERT_PADDING_BYTES_NOINIT(0x10);
-                u32 active_zcull_region_id;                                            ///< 0x1590
+                INSERT_PADDING_BYTES_NOINIT(0x4);
+                struct IndirectDrawParams {                                              ///< 0x1578
+                    GPUVAddr indirect_buffer_address;                                      ///< 0x1578
+                    u32 indirect_buffer_size;                                              ///< 0x157C
+                };
+                IndirectDrawParams indirect_draw_params;                                   ///< 0x1578
+                u32 active_zcull_region_id;                                                ///< 0x1590
                 u32 stencil_two_side_enable;                                           ///< 0x1594
                 StencilOp stencil_back_op;                                             ///< 0x1598
                 INSERT_PADDING_BYTES_NOINIT(0x10);
