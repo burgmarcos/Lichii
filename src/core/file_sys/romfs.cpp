@@ -83,7 +83,10 @@ std::optional<std::pair<EntryType, std::string>> GetEntry(const std::vector<u8>&
     std::memcpy(&entry, meta.data() + offset, sizeof(EntryType));
 
     const size_t name_offset = offset + sizeof(EntryType);
-    const size_t name_length = (std::min<size_t>)(entry.name_length, meta.size() - name_offset);
+    const size_t name_length = entry.name_length;
+    if (name_length > meta.size() - name_offset) {
+        return std::nullopt;
+    }
     std::string name(reinterpret_cast<const char*>(meta.data() + name_offset), name_length);
 
     return std::pair{entry, std::move(name)};
@@ -92,7 +95,7 @@ std::optional<std::pair<EntryType, std::string>> GetEntry(const std::vector<u8>&
 bool ProcessFiles(RomFSTraversalContext& ctx, u32 file_offset, VectorVfsDirectory& parent) {
     while (file_offset != ROMFS_ENTRY_EMPTY) {
         auto entry = GetEntry<FileEntry>(ctx.file_meta, ctx.file_seen, file_offset);
-        if (!entry) {
+        if (!entry || !IsArchivePathComponent(entry->second)) {
             return false;
         }
 
@@ -122,7 +125,8 @@ bool ProcessDirectories(RomFSTraversalContext& ctx, VectorVfsDirectory& root) {
 
         while (dir_offset != ROMFS_ENTRY_EMPTY) {
             auto entry = GetEntry<DirectoryEntry>(ctx.directory_meta, ctx.directory_seen, dir_offset);
-            if (!entry) {
+            if (!entry || (dir_offset == 0 ? !entry->second.empty()
+                                           : !IsArchivePathComponent(entry->second))) {
                 return false;
             }
 
@@ -181,12 +185,7 @@ VirtualDir ExtractRomFS(VirtualFile file) {
         return nullptr;
     }
 
-    if (auto root = root_container->GetSubdirectory(""); root) {
-        return root;
-    }
-
-    LOG_ERROR(Loader, "RomFS root directory has a name");
-    return nullptr;
+    return root_container->GetSubdirectory("");
 }
 
 VirtualFile CreateRomFS(VirtualDir dir, VirtualDir ext) {
