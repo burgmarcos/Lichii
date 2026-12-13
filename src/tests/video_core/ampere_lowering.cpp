@@ -1392,3 +1392,31 @@ TEST_CASE("Ampere LEA constant-buffer carry-out uses R250 even when Rd is RZ",
     // r6 = 0x08000000, cbuf = 0x80000000 -> (0 + carry=1) -> LEA.HI.X = 1
     CHECK(evaluate(0x08000000U, 0x80000000U) == 1U);
 }
+
+TEST_CASE("Ampere Resident Evil Requiem conversion, indexed cbuf and gather modes lower",
+          "[video_core][ampere]") {
+    constexpr std::array<Instruction, 6> conversions{{
+        {{0x00007307, 0x90000003, 0x00100800, 0x000e2200}}, // FRND.F16 with the source FTZ bit
+        {{0x00187306, 0x0000000a, 0x00200800, 0x0005e200}}, // I2F.F16.U32
+        {{0x0e0a7a10, 0x00000006, 0x0fffe0ff, 0x060fe400}}, // IADD3 Rb, Ra, c[0][R6 + 0]
+        {{0x1b157a20, 0x00000f06, 0x08410000, 0x040fe200}}, // FMUL Ra, c[0][R6 + 0]
+        {{0x151e7621, 0x00001706, 0x08010000, 0x000fe200}}, // FADD Rb, c[0][R6 + 0]
+        {{0x00287a02, 0x00002806, 0x08000f00, 0x000fe200}}, // MOV Rd, c[0][R6 + 0]
+    }};
+    for (const auto& instruction : conversions) {
+        const auto lowered = LowerToMaxwell(std::array{instruction, EXIT});
+        INFO(lowered.error);
+        REQUIRE(static_cast<bool>(lowered));
+    }
+    constexpr std::array<Instruction, 4> gathers{{
+        {{0x06047f63, 0x30000407, 0x081e8705, 0x000fc200}}, // TLD4.B.F16
+        {{0x12027f63, 0x30000413, 0x081e8703, 0x000f4200}},
+        {{0x060a7f63, 0x3000040a, 0x0c1e95ff, 0x000f4200}}, // with AOFFI offsets
+        {{0x12147f63, 0x30000406, 0x081e9b16, 0x000f4200}},
+    }};
+    for (const auto& instruction : gathers) {
+        const auto lowered = LowerToMaxwell(std::array{instruction, EXIT});
+        INFO(lowered.error);
+        REQUIRE(static_cast<bool>(lowered));
+    }
+}

@@ -511,11 +511,16 @@ TEST_CASE("Ampere half per-tap gathers round and pack each pair in low-high orde
 
 TEST_CASE("Logged half textures retain unsupported-mode rejections",
           "[video_core][ampere][logged_textures]") {
-    for (const u32 bit : {76U, 77U, 78U, 80U, 91U}) {
+    for (const u32 bit : {77U, 78U, 80U, 91U}) {
         auto invalid{Gathers[0]};
         invalid.words[bit / 32] ^= 1U << (bit % 32);
         CHECK_FALSE(Shader::Ampere::LowerToMaxwell(std::array{invalid, Exit}));
     }
+    // A half gather with a texel offset is supported now (the offset register is consumed
+    // before the half packing reuses the scratch).
+    auto offsets{Gathers[0]};
+    offsets.words[76 / 32] ^= 1U << (76 % 32);
+    CHECK(Shader::Ampere::LowerToMaxwell(std::array{offsets, Exit}));
     auto invalid{Fetch};
     invalid.words[2] &= ~(1U << 15);
     CHECK_FALSE(Shader::Ampere::LowerToMaxwell(std::array{invalid, Exit}));
