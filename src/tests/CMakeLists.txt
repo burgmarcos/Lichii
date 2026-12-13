@@ -52,6 +52,7 @@ add_executable(tests
     core/home_menu.cpp
     core/window_system.cpp
     core/applet_system_data.cpp
+    core/controller_applet_packets.cpp
     core/native_home_bootstrap.cpp
     core/kernel_finish_termination.cpp
     core/ldn_ssid.cpp

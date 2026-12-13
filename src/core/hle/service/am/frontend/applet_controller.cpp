@@ -14,6 +14,7 @@
 #include "core/hle/result.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/am/frontend/applet_controller.h"
+#include "core/hle/service/am/library_applet_storage.h"
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/hid/hid_server.h"
 #include "core/hle/service/sm/sm.h"
@@ -62,7 +63,40 @@ Controller::Controller(Core::System& system_, std::shared_ptr<Applet> applet_,
 Controller::~Controller() = default;
 
 void Controller::Initialize() {
-    FrontendApplet::Initialize();
+    if (initialized || complete) {
+        return;
+    }
+
+    const auto read_arg = [this](auto& arg, const char* name, bool allow_trailing_data = false) {
+        const auto storage = PopInData();
+        if (!storage) {
+            LOG_WARNING(Service_HID, "Missing controller applet {} packet", name);
+            ConfigurationComplete(false);
+            return false;
+        }
+
+        const auto impl = storage->GetImpl();
+        const auto size = impl->GetSize();
+        const auto expected_size = static_cast<s64>(sizeof(arg));
+        if (size < expected_size || (!allow_trailing_data && size != expected_size)) {
+            LOG_WARNING(Service_HID,
+                        "Invalid controller applet {} packet size: got {}, expected {}{}",
+                        name, size, allow_trailing_data ? "at least " : "", expected_size);
+            ConfigurationComplete(false);
+            return false;
+        }
+
+        if (impl->Read(0, &arg, sizeof(arg)).IsError()) {
+            LOG_WARNING(Service_HID, "Could not read controller applet {} packet", name);
+            ConfigurationComplete(false);
+            return false;
+        }
+        return true;
+    };
+
+    if (!read_arg(common_args, "common", true)) {
+        return;
+    }
 
     LOG_INFO(Service_HID, "Initializing Controller Applet.");
 
@@ -75,16 +109,15 @@ void Controller::Initialize() {
 
     controller_applet_version = ControllerAppletVersion{common_args.library_version};
 
-    const std::shared_ptr<IStorage> private_arg_storage = PopInData();
-    ASSERT(private_arg_storage != nullptr);
-
-    const auto& private_arg = private_arg_storage->GetData();
-    ASSERT(private_arg.size() == sizeof(ControllerSupportArgPrivate));
-
-    std::memcpy(&controller_private_arg, private_arg.data(), private_arg.size());
-    ASSERT_MSG(controller_private_arg.arg_private_size == sizeof(ControllerSupportArgPrivate),
-               "Unknown ControllerSupportArgPrivate revision={} with size={}",
-               controller_applet_version, controller_private_arg.arg_private_size);
+    if (!read_arg(controller_private_arg, "private")) {
+        return;
+    }
+    if (controller_private_arg.arg_private_size != sizeof(controller_private_arg)) {
+        LOG_WARNING(Service_HID, "Unknown ControllerSupportArgPrivate revision={} with size={}",
+                    controller_applet_version, controller_private_arg.arg_private_size);
+        ConfigurationComplete(false);
+        return;
+    }
 
     // Some games such as Cave Story+ set invalid values for the ControllerSupportMode.
     // Defer to arg_size to set the ControllerSupportMode.
@@ -123,61 +156,51 @@ void Controller::Initialize() {
     }
 
     switch (controller_private_arg.mode) {
-    case ControllerSupportMode::ShowControllerSupport: {
-        const std::shared_ptr<IStorage> user_arg_storage = PopInData();
-        ASSERT(user_arg_storage != nullptr);
-
-        const auto& user_arg = user_arg_storage->GetData();
+    case ControllerSupportMode::ShowControllerSupport:
         switch (controller_applet_version) {
         case ControllerAppletVersion::Version3:
         case ControllerAppletVersion::Version4:
         case ControllerAppletVersion::Version5:
-            ASSERT(user_arg.size() == sizeof(ControllerSupportArgOld));
-            std::memcpy(&controller_user_arg_old, user_arg.data(), user_arg.size());
+            if (!read_arg(controller_user_arg_old, "user")) {
+                return;
+            }
             break;
         case ControllerAppletVersion::Version7:
         case ControllerAppletVersion::Version8:
         case ControllerAppletVersion::Version9:
-            ASSERT(user_arg.size() == sizeof(ControllerSupportArgNew));
-            std::memcpy(&controller_user_arg_new, user_arg.data(), user_arg.size());
+            if (!read_arg(controller_user_arg_new, "user")) {
+                return;
+            }
             break;
         default:
-            UNIMPLEMENTED_MSG("Unknown ControllerSupportArg revision={} with size={}",
-                              controller_applet_version, controller_private_arg.arg_size);
-            ASSERT(user_arg.size() >= sizeof(ControllerSupportArgNew));
-            std::memcpy(&controller_user_arg_new, user_arg.data(), sizeof(ControllerSupportArgNew));
+            LOG_WARNING(Service_HID, "Unknown ControllerSupportArg revision={} with size={}",
+                        controller_applet_version, controller_private_arg.arg_size);
+            if (!read_arg(controller_user_arg_new, "user", true)) {
+                return;
+            }
             break;
         }
         break;
-    }
     case ControllerSupportMode::ShowControllerStrapGuide:
         PopInData();
         break;
-    case ControllerSupportMode::ShowControllerFirmwareUpdate: {
-        const std::shared_ptr<IStorage> update_arg_storage = PopInData();
-        ASSERT(update_arg_storage != nullptr);
-
-        const auto& update_arg = update_arg_storage->GetData();
-        ASSERT(update_arg.size() == sizeof(ControllerUpdateFirmwareArg));
-
-        std::memcpy(&controller_update_arg, update_arg.data(), update_arg.size());
+    case ControllerSupportMode::ShowControllerFirmwareUpdate:
+        if (!read_arg(controller_update_arg, "firmware update")) {
+            return;
+        }
         break;
-    }
-    case ControllerSupportMode::ShowControllerKeyRemappingForSystem: {
-        const std::shared_ptr<IStorage> remapping_arg_storage = PopInData();
-        ASSERT(remapping_arg_storage != nullptr);
-
-        const auto& remapping_arg = remapping_arg_storage->GetData();
-        ASSERT(remapping_arg.size() == sizeof(ControllerKeyRemappingArg));
-
-        std::memcpy(&controller_key_remapping_arg, remapping_arg.data(), remapping_arg.size());
+    case ControllerSupportMode::ShowControllerKeyRemappingForSystem:
+        if (!read_arg(controller_key_remapping_arg, "key remapping")) {
+            return;
+        }
         break;
-    }
     default: {
         UNIMPLEMENTED_MSG("Unimplemented ControllerSupportMode={}", controller_private_arg.mode);
         break;
     }
     }
+
+    initialized = true;
 }
 
 Result Controller::GetStatus() const {
@@ -189,6 +212,10 @@ void Controller::ExecuteInteractive() {
 }
 
 void Controller::Execute() {
+    if (!initialized || complete) {
+        return;
+    }
+
     switch (controller_private_arg.mode) {
     case ControllerSupportMode::ShowControllerSupport: {
         const auto parameters = [this] {
