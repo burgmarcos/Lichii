@@ -2810,9 +2810,36 @@ bool MainWindow::ConfirmLowRamBoot(const QString& filename,
     return box.clickedButton() == continue_button;
 }
 
+// EDEN_NX2_BOOT_DELAY_MS: hold the first core load behind the shown window, to study whether a
+// title's early boot depends on host window or scanout timing. Diagnostic only.
+static int Nx2BootDelayMs() {
+    const char* const text = std::getenv("EDEN_NX2_BOOT_DELAY_MS");
+    if (text == nullptr || *text == '\0') {
+        return 0;
+    }
+    char* end{};
+    const long value = std::strtol(text, &end, 10);
+    if (end == text || *end != '\0') {
+        LOG_WARNING(Frontend, "Ignoring EDEN_NX2_BOOT_DELAY_MS={}", text);
+        return 0;
+    }
+    return static_cast<int>(std::clamp(value, 0L, 60000L));
+}
+
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                           StartGameType type) {
     if (shutdown_game_in_progress) {
+        return;
+    }
+
+    static const int boot_delay_ms = Nx2BootDelayMs();
+    static bool boot_delay_applied = false;
+    if (boot_delay_ms > 0 && !boot_delay_applied) {
+        boot_delay_applied = true;
+        LOG_INFO(Frontend, "Delaying the first core load by {} ms (EDEN_NX2_BOOT_DELAY_MS)",
+                 boot_delay_ms);
+        QTimer::singleShot(boot_delay_ms, this,
+                           [this, filename, params, type] { BootGame(filename, params, type); });
         return;
     }
 
