@@ -2854,8 +2854,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
             disconnect(library_launch_connection);
             BootGame(filename, params, type, BootScanWait::None);
         };
-        const auto boot_once = [this, filename, params, type, boot_token, detached_waiting,
-                                finish_boot](bool stalled) {
+        auto boot_once = std::make_shared<std::function<void(bool)>>();
+        *boot_once = [this, filename, params, type, boot_token, detached_waiting, boot_once,
+                      finish_boot](bool stalled) {
             if (*boot_token) {
                 return;
             }
@@ -2896,7 +2897,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                     game_list->DetachWorker();
                 }
                 connect(&boot_wait_timer, &QTimer::timeout, this,
-                        [boot_once] { boot_once(true); }, Qt::SingleShotConnection);
+                        [boot_once] { (*boot_once)(true); }, Qt::SingleShotConnection);
                 boot_wait_timer.start(30000);
                 return;
             }
@@ -2905,17 +2906,17 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         if (scan_wait == BootScanWait::VisibleRows && game_list->IsVerifyingVisibleRows()) {
             library_launch_connection =
                 connect(game_list, &GameList::RowsReady, this,
-                        [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+                        [boot_once] { (*boot_once)(false); }, Qt::SingleShotConnection);
         } else if (scan_wait == BootScanWait::FullScan && game_list->IsPopulating()) {
             library_launch_connection =
                 connect(game_list, &GameList::PopulatingCompleted, this,
-                        [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+                        [boot_once] { (*boot_once)(false); }, Qt::SingleShotConnection);
         } else {
             library_launch_connection =
                 connect(game_list, &GameList::DetachedWorkerFinished, this,
-                        [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+                        [boot_once] { (*boot_once)(false); }, Qt::SingleShotConnection);
         }
-        connect(&boot_wait_timer, &QTimer::timeout, this, [boot_once] { boot_once(true); },
+        connect(&boot_wait_timer, &QTimer::timeout, this, [boot_once] { (*boot_once)(true); },
                 Qt::SingleShotConnection);
         boot_wait_timer.start(30000);
         return;
