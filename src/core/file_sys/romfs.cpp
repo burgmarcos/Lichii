@@ -83,11 +83,19 @@ std::optional<std::pair<EntryType, std::string>> GetEntry(const std::vector<u8>&
     std::memcpy(&entry, meta.data() + offset, sizeof(EntryType));
 
     const size_t name_offset = offset + sizeof(EntryType);
-    const size_t name_length = entry.name_length;
-    if (name_length > meta.size() - name_offset) {
+    const size_t available = meta.size() - name_offset;
+    // Some writers encode an unnamed (root) entry with a 0xFFFFFFFF name
+    // length; the bytes that follow are zero padding, not a name.
+    const size_t name_length =
+        entry.name_length == 0xFFFFFFFFU ? available : entry.name_length;
+    if (name_length > available) {
         return std::nullopt;
     }
     std::string name(reinterpret_cast<const char*>(meta.data() + name_offset), name_length);
+    // Names are NUL-padded to a 4-byte boundary; padding is not part of the name.
+    while (!name.empty() && name.back() == '\0') {
+        name.pop_back();
+    }
 
     return std::pair{entry, std::move(name)};
 }

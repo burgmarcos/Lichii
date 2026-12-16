@@ -4173,8 +4173,17 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
     const auto romfs_dir =
         fmt::format("{}{:016X}/romfs", normal ? "" : "atmosphere/contents/", title_id);
     const auto path = Common::FS::PathToUTF8String(dump_base / romfs_dir);
+
+    // Copy into a staging directory first: a failed copy must not destroy a
+    // pre-existing dump, so the destination is only replaced on success.
+    const auto staging_dir = fmt::format("{}.staging", romfs_dir);
+    const auto staging_path = Common::FS::PathToUTF8String(dump_base / staging_dir);
+    const auto backup_path = path + ".old";
+    if (Common::FS::Exists(staging_path)) {
+        QtCommon::vfs->DeleteDirectory(staging_path);
+    }
     const auto out = QtCommon::vfs->CreateExtractionDirectory(
-        Common::FS::PathToUTF8String(dump_base), romfs_dir);
+        Common::FS::PathToUTF8String(dump_base), staging_dir);
     if (!out) {
         failed();
         return;
@@ -4185,12 +4194,13 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
     // The expected required space is the size of the RomFS + 1 GiB
     const auto minimum_free_space = romfs->GetSize() + 0x40000000;
 
-    if (full && Common::FS::GetFreeSpaceSize(path) < minimum_free_space) {
+    if (full && Common::FS::GetFreeSpaceSize(staging_path) < minimum_free_space) {
         QMessageBox::warning(this, tr("RomFS Extraction Failed!"),
                              tr("There is not enough free space at %1 to extract the RomFS. Please "
                                 "free up space or select a different dump directory at "
                                 "Settings › General › Debug › Dump root")
-                                 .arg(QString::fromStdString(path)));
+                                 .arg(QString::fromStdString(staging_path)));
+        QtCommon::vfs->DeleteDirectory(staging_path);
         return;
     }
 
@@ -4203,14 +4213,34 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
     size_t read_size = 0;
 
     if (RomFSRawCopy(romfs->GetSize(), read_size, progress, extracted, out, full)) {
+        // Replace any previous dump with the completed copy.
+        if (Common::FS::Exists(backup_path)) {
+            QtCommon::vfs->DeleteDirectory(backup_path);
+        }
+        bool swapped =
+            !Common::FS::Exists(path) || Common::FS::RenameDir(path, backup_path);
+        if (swapped && !Common::FS::RenameDir(staging_path, path)) {
+            swapped = false;
+            if (Common::FS::Exists(backup_path)) {
+                Common::FS::RenameDir(backup_path, path);
+            }
+        }
         progress.close();
+        if (!swapped) {
+            QtCommon::vfs->DeleteDirectory(staging_path);
+            failed();
+            return;
+        }
+        if (Common::FS::Exists(backup_path)) {
+            QtCommon::vfs->DeleteDirectory(backup_path);
+        }
         QMessageBox::information(this, tr("RomFS Extraction Succeeded!"),
                                  tr("The operation completed successfully."));
         QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path)));
     } else {
         progress.close();
         failed();
-        QtCommon::vfs->DeleteDirectory(path);
+        QtCommon::vfs->DeleteDirectory(staging_path);
     }
 }
 

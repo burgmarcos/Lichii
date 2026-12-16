@@ -372,6 +372,10 @@ void WebBrowser::ExtractOfflineRomFS() {
 
     if (!FileSys::VfsRawCopyD(extracted_romfs_dir, temp_dir)) {
         LOG_ERROR(Service_AM, "Failed to extract offline RomFS");
+        // Leave no partial cache behind: later opens would treat the copied
+        // document as a complete extraction and skip copying the rest.
+        system.GetFilesystem()->DeleteDirectory(
+            Common::FS::PathToUTF8String(offline_cache_dir));
     }
 }
 
