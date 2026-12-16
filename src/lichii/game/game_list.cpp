@@ -459,6 +459,10 @@ void GameList::DetachWorker() {
     item_model->DetachWorker();
 }
 
+bool GameList::HasDetachedWorker() const {
+    return item_model->HasDetachedWorker();
+}
+
 void GameList::SaveInterfaceLayout() {
     tree_view->SaveInterfaceLayout();
 }

@@ -845,6 +845,9 @@ bool GameListWorker::RestoreManualContent(const QString& path, const Scan::File&
         tickets.push_back(std::move(slice));
     }
 
+    if (stop_requested.load()) {
+        return false;
+    }
     auto& keys = Core::Crypto::KeyManager::Instance();
     for (const auto& ticket : tickets) {
         keys.AddTicket(Core::Crypto::Ticket::Read(ticket));

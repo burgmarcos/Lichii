@@ -2838,11 +2838,12 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     // is not entered again.
     const bool wait_for_scan =
         WaitsForScan(scan_wait, game_list->IsPopulating(), game_list->IsVerifyingVisibleRows());
-    if (wait_for_scan) {
+    if (wait_for_scan || game_list->HasDetachedWorker()) {
         disconnect(startup_qlaunch_connection);
         LOG_INFO(Frontend, "Waiting for the game list scan before booting {}",
                  filename.toStdString());
         const auto boot_token = std::make_shared<bool>(false);
+        const auto detached_waiting = std::make_shared<bool>(false);
         const auto finish_boot = [this, filename, params, type, boot_token] {
             if (*boot_token) {
                 return;
@@ -2853,54 +2854,67 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
             disconnect(library_launch_connection);
             BootGame(filename, params, type, BootScanWait::None);
         };
-        const auto boot_once = [this, filename, params, type, boot_token,
+        const auto boot_once = [this, filename, params, type, boot_token, detached_waiting,
                                 finish_boot](bool stalled) {
             if (*boot_token) {
                 return;
             }
-            boot_scan_stalled = stalled && game_list->IsPopulating();
-            if (boot_scan_stalled) {
-                // The scan is stuck, likely on a network share. Detach it instead of
-                // stopping it synchronously on the GUI thread, and boot only once it
-                // has actually stopped: a detached worker still writing the content
-                // provider would race the boot's own provider writes. If it never
-                // stops, fail the boot rather than freeze or race.
-                LOG_WARNING(Frontend,
-                            "The game list scan is still running; detaching it and waiting "
-                            "for it to stop before booting {}",
-                            filename.toStdString());
+            if (stalled && *detached_waiting) {
+                // The detached worker did not stop within the second timeout either:
+                // fail the boot instead of freezing the GUI or racing its writes.
+                *boot_token = true;
                 boot_wait_timer.stop();
                 boot_wait_timer.disconnect(this);
                 disconnect(library_launch_connection);
-                game_list->DetachWorker();
+                QMessageBox::critical(
+                    this, tr("Unable to start game"),
+                    tr("The game list scan is still running and did not stop, "
+                       "so the game was not started. Try again once the scan "
+                       "has finished."));
+                return;
+            }
+            boot_scan_stalled = stalled && game_list->IsPopulating();
+            if (boot_scan_stalled || game_list->HasDetachedWorker()) {
+                // The scan is stuck, likely on a network share. Detach it instead of
+                // stopping it synchronously on the GUI thread, and boot only once it
+                // has actually stopped: a detached worker still writing the content
+                // provider would race the boot's own provider writes.
+                if (boot_scan_stalled) {
+                    LOG_WARNING(Frontend,
+                                "The game list scan is still running; detaching it and "
+                                "waiting for it to stop before booting {}",
+                                filename.toStdString());
+                }
+                *detached_waiting = true;
+                boot_wait_timer.stop();
+                boot_wait_timer.disconnect(this);
+                disconnect(library_launch_connection);
                 library_launch_connection = connect(
                     game_list, &GameList::DetachedWorkerFinished, this,
                     [finish_boot] { finish_boot(); }, Qt::SingleShotConnection);
+                if (boot_scan_stalled) {
+                    game_list->DetachWorker();
+                }
                 connect(&boot_wait_timer, &QTimer::timeout, this,
-                        [this, boot_token] {
-                            if (*boot_token) {
-                                return;
-                            }
-                            *boot_token = true;
-                            disconnect(library_launch_connection);
-                            QMessageBox::critical(
-                                this, tr("Unable to start game"),
-                                tr("The game list scan is still running and did not stop, "
-                                   "so the game was not started. Try again once the scan "
-                                   "has finished."));
-                        },
-                        Qt::SingleShotConnection);
+                        [boot_once] { boot_once(true); }, Qt::SingleShotConnection);
                 boot_wait_timer.start(30000);
                 return;
             }
             finish_boot();
         };
-        library_launch_connection =
-            scan_wait == BootScanWait::VisibleRows
-                ? connect(game_list, &GameList::RowsReady, this,
-                          [boot_once] { boot_once(false); }, Qt::SingleShotConnection)
-                : connect(game_list, &GameList::PopulatingCompleted, this,
-                          [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+        if (scan_wait == BootScanWait::VisibleRows && game_list->IsVerifyingVisibleRows()) {
+            library_launch_connection =
+                connect(game_list, &GameList::RowsReady, this,
+                        [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+        } else if (scan_wait == BootScanWait::FullScan && game_list->IsPopulating()) {
+            library_launch_connection =
+                connect(game_list, &GameList::PopulatingCompleted, this,
+                        [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+        } else {
+            library_launch_connection =
+                connect(game_list, &GameList::DetachedWorkerFinished, this,
+                        [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
+        }
         connect(&boot_wait_timer, &QTimer::timeout, this, [boot_once] { boot_once(true); },
                 Qt::SingleShotConnection);
         boot_wait_timer.start(30000);

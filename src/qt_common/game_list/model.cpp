@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <QPointer>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -401,15 +402,24 @@ void GameListModel::DetachWorker() {
     // model, and a pool thread waits for run() to return before deleting it, so the worker
     // outlives its own final accesses.
     GameListWorker* const worker = current_worker.release();
+    detached_worker_running = true;
     worker->disconnect();
     worker->RequestStop();
-    QThreadPool::globalInstance()->start(QRunnable::create([this, worker] {
-        worker->WaitForFinished();
-        QMetaObject::invokeMethod(this,
-                                   [this] { emit DetachedWorkerFinished(); },
-                                   Qt::QueuedConnection);
-        QMetaObject::invokeMethod(worker, &QObject::deleteLater, Qt::QueuedConnection);
-    }));
+    QThreadPool::globalInstance()->start(QRunnable::create(
+        [guard = QPointer<GameListModel>(this), worker] {
+            worker->WaitForFinished();
+            if (guard) {
+                QMetaObject::invokeMethod(
+                    guard.data(),
+                    [guard] {
+                        guard->detached_worker_running = false;
+                        emit guard->DetachedWorkerFinished();
+                    },
+                    Qt::QueuedConnection);
+            }
+            QMetaObject::invokeMethod(worker, &QObject::deleteLater,
+                                      Qt::QueuedConnection);
+        }));
 }
 
 void GameListModel::RefreshContent(bool reload_keys) {

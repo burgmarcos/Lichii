@@ -75,6 +75,9 @@ public:
     /// to stop, and deletes itself when it returns. For callers that must not block (the boot
     /// failsafe), since a scan blocked in a filesystem call cannot answer a synchronous stop.
     void DetachWorker();
+    bool HasDetachedWorker() const {
+        return detached_worker_running;
+    }
 
     bool IsEmpty() const;
 
@@ -123,6 +126,7 @@ private:
     std::vector<std::unique_ptr<GameListDir>> flat_dirs;
     bool scan_enabled = true;
     bool scan_in_progress = false;
+    bool detached_worker_running = false;
     bool content_ready = false;
     bool scan_rows_shown = false;
     bool showing_snapshot = false;
