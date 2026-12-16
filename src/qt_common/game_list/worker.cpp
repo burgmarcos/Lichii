@@ -723,6 +723,10 @@ QList<Scan::Row> GameListWorker::ScanInstalledTitles(GameListItemType type) {
 
 void GameListWorker::ScanManualContent(const QString& path, Scan::File& cached) {
     using namespace FileSys;
+    if (stop_requested.load()) {
+        cached.rebuild_manual = true;
+        return;
+    }
     cached.rebuild_manual = false;
     cached.manual_entries.clear();
     cached.tickets.clear();
@@ -768,13 +772,14 @@ void GameListWorker::ScanManualContent(const QString& path, Scan::File& cached) 
     if (type == FileType::NCA) {
         u64 id{};
         if (loader->ReadProgramId(id) == Loader::ResultStatus::Success &&
-            IsBaseApplicationTitleID(id)) {
+            IsBaseApplicationTitleID(id) && !stop_requested.load()) {
             const auto record_type = GetCRTypeFromNCAType(NCA{file}.GetType());
             provider->AddEntry(TitleType::Application, record_type, id, file);
             capture(TitleType::Application, record_type, id, 0, {}, file);
         }
     } else if (type == FileType::NX) {
-        cached.rebuild_manual = static_cast<Loader::AppLoader_NX&>(*loader).RegisterContent(*provider);
+        cached.rebuild_manual =
+            stop_requested.load() || static_cast<Loader::AppLoader_NX&>(*loader).RegisterContent(*provider);
         if (cached.rebuild_manual) {
             std::vector<u64> ids;
             loader->ReadProgramIds(ids);
@@ -786,7 +791,7 @@ void GameListWorker::ScanManualContent(const QString& path, Scan::File& cached) 
                 }
             }
         }
-    } else if (Settings::values.ext_content_from_game_dirs.GetValue()) {
+    } else if (!stop_requested.load() && Settings::values.ext_content_from_game_dirs.GetValue()) {
         if (type == FileType::NUP || type == FileType::NSP || type == FileType::NSZ ||
             type == FileType::XCI || type == FileType::XCZ) {
             const ManualContentProvider::ScanObserver observer{
@@ -806,6 +811,9 @@ void GameListWorker::ScanManualContent(const QString& path, Scan::File& cached) 
 
 bool GameListWorker::RestoreManualContent(const QString& path, const Scan::File& cached) {
     using namespace FileSys;
+    if (stop_requested.load()) {
+        return false;
+    }
     if (cached.rebuild_manual) {
         return false;
     }
@@ -1127,7 +1135,11 @@ void GameListWorker::run() {
     std::size_t parsed{};
     std::size_t reused{};
     std::size_t manual_parsed{};
-    provider->ClearAllEntries();
+    // A stopped (detached) worker must not clear entries a boot that proceeded
+    // without it has since registered.
+    if (!stopped()) {
+        provider->ClearAllEntries();
+    }
     QList<const Scan::Source*> previous_sources;
     QList<QSet<QString>> dirty_files;
     for (auto& source : current.sources) {

@@ -393,6 +393,7 @@ void GameListModel::DetachWorker() {
     scan_enabled = false;
     scan_in_progress = false;
     if (!current_worker) {
+        emit DetachedWorkerFinished();
         return;
     }
     // The worker may be blocked in a filesystem call, where a stop request is only visible
@@ -402,8 +403,11 @@ void GameListModel::DetachWorker() {
     GameListWorker* const worker = current_worker.release();
     worker->disconnect();
     worker->RequestStop();
-    QThreadPool::globalInstance()->start(QRunnable::create([worker] {
+    QThreadPool::globalInstance()->start(QRunnable::create([this, worker] {
         worker->WaitForFinished();
+        QMetaObject::invokeMethod(this,
+                                   [this] { emit DetachedWorkerFinished(); },
+                                   Qt::QueuedConnection);
         QMetaObject::invokeMethod(worker, &QObject::deleteLater, Qt::QueuedConnection);
     }));
 }

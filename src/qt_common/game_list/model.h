@@ -94,6 +94,7 @@ signals:
     /// Rows were added to a library already shown while the scan reads the rest.
     void RowsAdded();
     void PopulatingCompleted();
+    void DetachedWorkerFinished();
     void PopulatingStarted();
     void SaveConfig();
 

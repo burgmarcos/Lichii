@@ -166,6 +166,8 @@ signals:
     void AddDirectory();
     void ShowList(bool show);
     void PopulatingCompleted();
+    void RowsReady();
+    void DetachedWorkerFinished();
     void SaveConfig();
     void LibraryChanged(const QModelIndex& game, int count);
     void LibrarySortChanged(const QString& column_name);

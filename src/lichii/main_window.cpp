@@ -2843,24 +2843,64 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         LOG_INFO(Frontend, "Waiting for the game list scan before booting {}",
                  filename.toStdString());
         const auto boot_token = std::make_shared<bool>(false);
-        const auto boot_once = [this, filename, params, type, boot_token](bool stalled) {
+        const auto finish_boot = [this, filename, params, type, boot_token] {
             if (*boot_token) {
                 return;
             }
             *boot_token = true;
             boot_wait_timer.stop();
+            boot_wait_timer.disconnect(this);
             disconnect(library_launch_connection);
-            boot_scan_stalled = stalled && game_list->IsPopulating();
-            if (boot_scan_stalled) {
-                LOG_WARNING(Frontend,
-                            "The game list scan is still running; booting without waiting for "
-                            "its update and DLC entries");
-            }
             BootGame(filename, params, type, BootScanWait::None);
         };
-        library_launch_connection = connect(game_list, &GameList::PopulatingCompleted, this,
-                                            [boot_once] { boot_once(false); },
-                                            Qt::SingleShotConnection);
+        const auto boot_once = [this, filename, params, type, boot_token,
+                                finish_boot](bool stalled) {
+            if (*boot_token) {
+                return;
+            }
+            boot_scan_stalled = stalled && game_list->IsPopulating();
+            if (boot_scan_stalled) {
+                // The scan is stuck, likely on a network share. Detach it instead of
+                // stopping it synchronously on the GUI thread, and boot only once it
+                // has actually stopped: a detached worker still writing the content
+                // provider would race the boot's own provider writes. If it never
+                // stops, fail the boot rather than freeze or race.
+                LOG_WARNING(Frontend,
+                            "The game list scan is still running; detaching it and waiting "
+                            "for it to stop before booting {}",
+                            filename.toStdString());
+                boot_wait_timer.stop();
+                boot_wait_timer.disconnect(this);
+                disconnect(library_launch_connection);
+                game_list->DetachWorker();
+                library_launch_connection = connect(
+                    game_list, &GameList::DetachedWorkerFinished, this,
+                    [finish_boot] { finish_boot(); }, Qt::SingleShotConnection);
+                connect(&boot_wait_timer, &QTimer::timeout, this,
+                        [this, boot_token] {
+                            if (*boot_token) {
+                                return;
+                            }
+                            *boot_token = true;
+                            disconnect(library_launch_connection);
+                            QMessageBox::critical(
+                                this, tr("Unable to start game"),
+                                tr("The game list scan is still running and did not stop, "
+                                   "so the game was not started. Try again once the scan "
+                                   "has finished."));
+                        },
+                        Qt::SingleShotConnection);
+                boot_wait_timer.start(30000);
+                return;
+            }
+            finish_boot();
+        };
+        library_launch_connection =
+            scan_wait == BootScanWait::VisibleRows
+                ? connect(game_list, &GameList::RowsReady, this,
+                          [boot_once] { boot_once(false); }, Qt::SingleShotConnection)
+                : connect(game_list, &GameList::PopulatingCompleted, this,
+                          [boot_once] { boot_once(false); }, Qt::SingleShotConnection);
         connect(&boot_wait_timer, &QTimer::timeout, this, [boot_once] { boot_once(true); },
                 Qt::SingleShotConnection);
         boot_wait_timer.start(30000);
